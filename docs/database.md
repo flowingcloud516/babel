@@ -1,7 +1,100 @@
-# 数据库设计说明
+# 数据库字段设计
 
-banks 保存题库元数据；imports 保存每次导入日志和错误行；questions 保存分类、题型、原始题面、选项与答案及去重指纹。指纹索引不唯一，允许关闭去重保留重复。
+SQLite 存在客户端本机，无需数据库服务器。所有字段与 `schema.sql` 一致。时间统一使用 UTC ISO 8601，界面转换为本地时间。INTEGER 主键由 SQLite 分配；JSON 均以 TEXT 保存，写入前由业务层校验。
 
-sessions 保存练习或考试配置、状态、截止时间和分数；session_items 保存固定题序、完整题目版本快照、用户选择、可疑标记和计分结果。选项 JSON 使用稳定 ID；答案 JSON 使用这些 ID。snapshot_json 包含题干、选项、分类、正确答案和解析，考试交卷前只向客户端返回其中公开字段。
+关系：题库包含题目、导入记录和会话；会话包含逐题作答。删除使用软删除，保留历史外键。
 
-所有统计从已提交会话的明细聚合，未答由 answered_at 为空识别。软删除保留历史外键。计分与会话状态转换必须在同一事务内，条件更新 active → submitted，避免重复交卷。题目编辑递增 version，历史快照不变。应用层校验答案属于选项、多选数量、非负分值与时限、及格线不超过总分；JSON 内容必须校验后写入。
+## 题库（banks）
+
+| 字段 | 类型 | 必填 | 默认值 | 含义 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER / 主键 | 是（自动分配） | 自动分配 | 题库主键 |
+| name | TEXT | 是 | 无 | 题库名称 |
+| created_at | TEXT | 是 | CURRENT_TIMESTAMP | 创建时间 |
+| deleted_at | TEXT | 否 | 无 | 软删除时间，空表示有效 |
+
+## 导入记录（imports）
+
+| 字段 | 类型 | 必填 | 默认值 | 含义 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER / 主键 | 是（自动分配） | 自动分配 | 导入批次主键 |
+| bank_id | INTEGER | 是 | 无 | 所属题库，外键 banks.id |
+| filename | TEXT | 是 | 无 | 源 Excel 文件名 |
+| dedupe | INTEGER | 是 | 无 | 是否启用去重，0 否 1 是 |
+| accepted | INTEGER | 是 | 0 | 实际导入题数 |
+| skipped | INTEGER | 是 | 0 | 跳过题数 |
+| errors_json | TEXT | 是 | '[]' | 错误行列表，包含行号与原因 |
+| created_at | TEXT | 是 | CURRENT_TIMESTAMP | 导入时间 |
+
+## 题目（questions）
+
+| 字段 | 类型 | 必填 | 默认值 | 含义 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER / 主键 | 是（自动分配） | 自动分配 | 题目主键 |
+| bank_id | INTEGER | 是 | 无 | 所属题库，外键 banks.id |
+| import_id | INTEGER | 否 | 无 | 来源导入批次，手动创建可为空 |
+| category1 | TEXT | 否 | 无 | 一层知识分类 |
+| category2 | TEXT | 否 | 无 | 二层知识分类 |
+| type | TEXT | 是 | 无 | 题型 boolean / single / multiple |
+| stem | TEXT | 是 | 无 | 原始题干 |
+| options_json | TEXT | 是 | 无 | 选项列表，含稳定 ID、原标记和文本 |
+| answer_json | TEXT | 是 | 无 | 正确选项 ID 列表 |
+| explanation | TEXT | 否 | 无 | 答案解析 |
+| remark | TEXT | 否 | 无 | 备注 |
+| fingerprint | TEXT | 是 | 无 | 规范化题干、排序选项及正确答案的 SHA-256 |
+| version | INTEGER | 是 | 1 | 题目版本，编辑后递增 |
+| created_at | TEXT | 是 | CURRENT_TIMESTAMP | 创建时间 |
+| deleted_at | TEXT | 否 | 无 | 软删除时间 |
+
+## 练习或考试会话（sessions）
+
+| 字段 | 类型 | 必填 | 默认值 | 含义 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER / 主键 | 是（自动分配） | 自动分配 | 会话主键 |
+| bank_id | INTEGER | 是 | 无 | 固定所属题库，外键 banks.id |
+| mode | TEXT | 是 | 无 | sequential 顺序 / random 抽题 / exam 考试 |
+| status | TEXT | 是 | 无 | active 进行中 / submitted 已提交 |
+| config_json | TEXT | 是 | 无 | 题型数量、单题分值、时限、自动下一题设置 |
+| started_at | TEXT | 是 | 无 | 开始时间 |
+| deadline_at | TEXT | 否 | 无 | 考试截止时间，练习为空 |
+| submitted_at | TEXT | 否 | 无 | 交卷或结束时间 |
+| elapsed_seconds | INTEGER | 是 | 0 | 累计有效耗时，秒 |
+| pass_score | REAL | 否 | 无 | 考试及格线，练习为空 |
+| total_score | REAL | 是 | 0 | 配置的试卷总分，练习为 0 |
+| earned_score | REAL | 否 | 无 | 交卷后得分，未交卷为空 |
+
+## 会话内逐题作答（session_items）
+
+| 字段 | 类型 | 必填 | 默认值 | 含义 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER / 主键 | 是（自动分配） | 自动分配 | 明细主键 |
+| session_id | INTEGER | 是 | 无 | 所属会话，外键 sessions.id |
+| question_id | INTEGER | 是 | 无 | 原题主键，外键 questions.id |
+| position | INTEGER | 是 | 无 | 本次固定题序，从 1 开始 |
+| snapshot_json | TEXT | 是 | 无 | 完整题目快照，含版本、分类、题干、选项、正确答案、解析 |
+| selected_json | TEXT | 是 | '[]' | 用户选择的选项 ID，未答为空列表 |
+| flagged | INTEGER | 是 | 0 | 可疑标记，0 否 1 是 |
+| answered_at | TEXT | 否 | 无 | 首次提交答案时间，未答为空 |
+| is_correct | INTEGER | 否 | 无 | 计分后 0 错 1 对，未判分为空 |
+| possible_score | REAL | 是 | 0 | 此题满分 |
+| earned_score | REAL | 否 | 无 | 此题实际得分，未判分为空 |
+| elapsed_seconds | INTEGER | 是 | 0 | 本题累计耗时，秒 |
+
+## JSON 示例与规则
+
+- options_json：`[{"id":"o1","label":"A","text":"切断电源"},{"id":"o2","label":"B","text":"继续使用"}]`。判断题也使用稳定 ID 表达对/错。
+- answer_json：`["o1"]`；selected_json：`[]` 或 `["o1"]`。多选按集合完全匹配。
+- errors_json：`[{"row":8,"reason":"答案无法匹配选项"}]`。
+- config_json：`{"counts":{"boolean":10,"single":10,"multiple":5},"scores":{"boolean":2,"single":4,"multiple":8},"limit_seconds":1800,"auto_next":false}`。
+- snapshot_json 保存题目版本和完整内容；编辑题库后不修改已有会话的快照。
+
+## 约束和统计口径
+
+- 同一会话题序唯一、原题唯一，支持无放回抽题。题库与指纹联合索引不唯一，允许用户关闭去重。
+- 外键、题型、模式、状态和可疑标记由 SQL 约束；答案存在性、JSON 结构、分值及数量范围由业务层校验。跨题库关联也必须由业务层验证。
+- 提交使用事务，条件更新 active 为 submitted，计分与状态一起提交。答题选择每次保存，练习离开页面时可恢复，考试关闭期间继续计时。
+- 练习可更新 selected_json，但统计只计最终提交会话。练习未完成时保留 active，结束时统一提交当次结果。
+- 正确率 = 正确的已答次数 / 已答次数。覆盖率 = 当前有效题目中曾作答的不同题数 / 当前有效题数，范围始终限定当前题库。未答单列，考试计零分；无分母时显示暂无数据。
+- 错题筛选默认使用最近一次已提交且已作答的结果；分类表现取会话快照分类，覆盖率取当前有效题目。练习/考试趋势可分别筛选。
+- 不存重复的累计计数字段，由 sessions 与 session_items 聚合得到正确/错误次数，避免漂移。
+- 迁移版本使用 PRAGMA user_version；恢复前校验版本与 integrity_check。备份通过 SQLite 备份机制执行。

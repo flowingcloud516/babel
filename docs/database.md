@@ -54,7 +54,7 @@ SQLite 存在客户端本机，无需数据库服务器。所有字段与 `schem
 | bank_id | INTEGER | 是 | 无 | 固定所属题库，外键 banks.id |
 | mode | TEXT | 是 | 无 | sequential 顺序 / random 抽题 / exam 考试 |
 | status | TEXT | 是 | 无 | active 进行中 / submitted 已提交 |
-| config_json | TEXT | 是 | 无 | 题型数量、单题分值、时限、自动下一题设置 |
+| config_json | TEXT | 是 | 无 | 抽题方式、总题数、题型比例与实际数量、单题分值、时限、自动下一题设置 |
 | started_at | TEXT | 是 | 无 | 开始时间 |
 | deadline_at | TEXT | 否 | 无 | 考试截止时间，练习为空 |
 | submitted_at | TEXT | 否 | 无 | 交卷或结束时间 |
@@ -85,7 +85,7 @@ SQLite 存在客户端本机，无需数据库服务器。所有字段与 `schem
 - options_json：`[{"id":"o1","label":"A","text":"切断电源"},{"id":"o2","label":"B","text":"继续使用"}]`。判断题也使用稳定 ID 表达对/错。
 - answer_json：`["o1"]`；selected_json：`[]` 或 `["o1"]`。多选按集合完全匹配。
 - errors_json：`[{"row":8,"reason":"答案无法匹配选项"}]`。
-- config_json：`{"counts":{"boolean":10,"single":10,"multiple":5},"scores":{"boolean":2,"single":4,"multiple":8},"limit_seconds":1800,"auto_next":false}`。
+- config_json：`{"sampling":"ratio","total_count":25,"ratio_source":"custom","ratios":{"boolean":40,"single":40,"multiple":20},"counts":{"boolean":10,"single":10,"multiple":5},"scores":{"boolean":2,"single":4,"multiple":8},"limit_seconds":1800,"auto_next":false}`。
 - snapshot_json 保存题目版本和完整内容；编辑题库后不修改已有会话的快照。
 
 ## 约束和统计口径
@@ -98,3 +98,9 @@ SQLite 存在客户端本机，无需数据库服务器。所有字段与 `schem
 - 错题筛选默认使用最近一次已提交且已作答的结果；分类表现取会话快照分类，覆盖率取当前有效题目。练习/考试趋势可分别筛选。
 - 不存重复的累计计数字段，由 sessions 与 session_items 聚合得到正确/错误次数，避免漂移。
 - 迁移版本使用 PRAGMA user_version；恢复前校验版本与 integrity_check。备份通过 SQLite 备份机制执行。
+
+## 本轮配置补充
+
+比例抽题保存用户填写比例和最终分配数量，历史会话直接使用固定 session_items，不重新抽题。比例对应题型的题目数量，与分值比例独立。原有 config_json 足以支撑，无需增加数据库列。
+
+考试回顾列表查询当前 bank_id 下 mode=exam 且 status=submitted 的会话；点击后按 session_id 查询快照、selected_json、is_correct、flagged 与得分。题库浏览展示当前题面，回顾展示历史快照。筛选未答由 answered_at 为空识别。

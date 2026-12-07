@@ -5,3 +5,11 @@ __pycache__/
 .env
 .presentation-draft/
 ~$*
+.venv/
+build/
+dist/
+*.spec
+.pytest_cache/
+*.egg-info/
+*.lock
+.coverage

@@ -1,0 +1,1 @@
+"""Babel offline desktop trainer."""

@@ -17,22 +17,37 @@ from .excel import read_excel,write_excel
 STYLE='''
 QWidget {font-family: "Microsoft YaHei"; font-size: 16px; color: #253956;}
 QMainWindow, QDialog {background: #F3F6FB;}
-QLabel#heading {font-size: 25px; font-weight: bold; color: #172B4D; padding: 8px 0;}
+QLabel#heading {font-size: 25px; font-weight: bold; color: #263F4B; padding: 8px 0;}
 QLabel#muted {color: #63738A;}
-QListWidget#nav {background: #172B4D; color: white; border: 0; padding: 14px; font-size: 17px;}
-QListWidget#nav::item {padding: 15px 8px; border-radius: 5px;}
-QListWidget#nav::item:selected {background: #2563EB;}
-QPushButton {background: white; border: 1px solid #D6DFEC; padding: 9px 16px; border-radius: 6px;}
+QListWidget#nav {background: #263F4B; color: white; border: 0; padding: 14px; font-size: 17px;}
+QListWidget#nav::item {padding: 15px 8px; border-radius: 9px;}
+QListWidget#nav::item:selected {background: #527C91;}
+QPushButton {background: white; border: 1px solid #D6DFEC; padding: 9px 16px; border-radius: 10px;}
 QPushButton:hover {background: #EAF1FF;}
-QPushButton#primary {background: #2563EB; color: white; border: 0;}
+QPushButton#primary {background: #527C91; color: white; border: 0;}
 QPushButton:disabled, QPushButton#primary:disabled {background: #E4E9F1; color: #91A0B5;}
-QLineEdit,QSpinBox,QDoubleSpinBox,QComboBox {background: white; border: 1px solid #D6DFEC; border-radius: 5px; padding: 7px;}
-QTableWidget,QTextBrowser,QListWidget {background: white; border: 1px solid #DCE4EF; border-radius: 5px;}
+QLineEdit,QSpinBox,QDoubleSpinBox,QComboBox {background: white; border: 1px solid #D6DFEC; border-radius: 9px; padding: 7px;}
+QTableWidget,QTextBrowser,QListWidget {background: white; border: 1px solid #DCE4EF; border-radius: 9px;}
 QHeaderView::section {background: #EAF1FB; padding: 10px; border: 0; font-weight: bold;}
 QRadioButton,QCheckBox {padding: 8px; spacing: 8px;}
 QTabBar::tab {padding: 10px 24px; background: #E8EEF8;}
-QTabBar::tab:selected {background: white; color: #2563EB;}
+QTabBar::tab:selected {background: white; color: #527C91;}
+QWidget#configCard {background: #FFFFFF; border-radius: 14px;}
+QLabel#help {background: #EEF5F5; color: #4D6B70; padding: 12px; border-radius: 9px;}
+QSpinBox,QDoubleSpinBox,QComboBox {min-height: 26px; selection-background-color: #789EAE;}
+QComboBox::drop-down {border: none; width: 26px;}
+QSpinBox::up-button,QDoubleSpinBox::up-button {border: none; background: #EDF3F6; border-top-right-radius: 8px; width: 22px;}
+QSpinBox::down-button,QDoubleSpinBox::down-button {border: none; background: #EDF3F6; border-bottom-right-radius: 8px; width: 22px;}
+QLineEdit:focus,QSpinBox:focus,QDoubleSpinBox:focus,QComboBox:focus {border: 1px solid #86ABB5;}
+QLabel#field {color: #71818B; font-size: 14px; padding-top: 6px;}
+
 '''
+
+_ARROW_DIR=Path(__file__).with_name('assets').as_posix()
+STYLE += f"""
+QComboBox::down-arrow,QSpinBox::down-arrow,QDoubleSpinBox::down-arrow {{image: url({_ARROW_DIR}/down.svg); width: 12px; height: 10px;}}
+QSpinBox::up-arrow,QDoubleSpinBox::up-arrow {{image: url({_ARROW_DIR}/up.svg); width: 12px; height: 10px;}}
+"""
 
 
 class OptionLabel(QLabel):
@@ -92,7 +107,7 @@ class Job(QRunnable):
 
 class MainWindow(QMainWindow):
     def __init__(self,store):
-        super().__init__();self.store=store;self.sid=None;self.position=0;self.loading=False;self.marked_at=time.monotonic();self.busy=False
+        super().__init__();QApplication.instance().setStyle('Fusion');self.store=store;self.sid=None;self.position=0;self.loading=False;self.marked_at=time.monotonic();self.busy=False
         self.setWindowTitle('Babel · 本地练题');self.resize(1280,820);self.setMinimumSize(1020,680);self.setStyleSheet(STYLE)
         root=QWidget();self.setCentralWidget(root);outer=QHBoxLayout(root);outer.setContentsMargins(0,0,0,0)
         self.nav=QListWidget();self.nav.setObjectName('nav');self.nav.setFixedWidth(190);self.nav.addItems(['题库管理','练习','模拟考试','浏览','统计','设置与备份']);outer.addWidget(self.nav)
@@ -214,12 +229,23 @@ class MainWindow(QMainWindow):
             self.run_job(lambda:write_excel(path,questions,fields),lambda _:self.statusBar().showMessage('导出完成',5000))
     def config_page(self):
         exam=self.nav.currentRow()==2;self.body_layout.addWidget(heading('模拟考试配置' if exam else '练习配置'))
-        wrapper=QWidget();layout=QVBoxLayout(wrapper);layout.setContentsMargins(0,0,0,0);self.body_layout.addWidget(wrapper)
+        wrapper=QWidget();wrapper.setObjectName('configCard');layout=QVBoxLayout(wrapper);layout.setContentsMargins(20,16,20,20);layout.setSpacing(14);self.body_layout.addWidget(wrapper)
         self.practice_mode=QComboBox();self.practice_mode.addItems(['抽题练习','顺序练习'])
-        if not exam:layout.addWidget(self.practice_mode)
-        row=QHBoxLayout();self.sampling=QComboBox();self.sampling.addItems(['按数量','按比例']);row.addWidget(self.sampling);row.addWidget(QLabel('总题数'));self.total_count=QSpinBox();self.total_count.setRange(1,100000);self.total_count.setValue(25);row.addWidget(self.total_count);self.ratio_source=QComboBox();self.ratio_source.addItems(['自定义比例','沿用题库比例']);row.addWidget(self.ratio_source);layout.addLayout(row)
+        if not exam:
+            layout.addWidget(QLabel('练习方式'));layout.addWidget(self.practice_mode)
+        row=QHBoxLayout();row.setSpacing(16)
+        def field(label,control):
+            panel=QWidget();v=QVBoxLayout(panel);v.setContentsMargins(0,0,0,0);caption=QLabel(label);caption.setObjectName('field');v.addWidget(caption);v.addWidget(control);row.addWidget(panel,1);return panel,caption
+        self.sampling=QComboBox();self.sampling.addItems(['按数量','按比例']);field('组题方式',self.sampling)
+        self.total_count=QSpinBox();self.total_count.setRange(1,100000);self.total_count.setValue(25)
+        self.total_panel,self.total_caption=field('总题数',self.total_count)
+        self.ratio_source=QComboBox();self.ratio_source.addItems(['自定义比例','沿用题库比例'])
+        self.ratio_panel,_=field('比例来源',self.ratio_source);layout.addLayout(row)
+        self.mode_help=QLabel();self.mode_help.setObjectName('help');self.mode_help.setWordWrap(True);layout.addWidget(self.mode_help)
         grid=QGridLayout();layout.addLayout(grid);self.available=self.store.counts(self.bank);self.count_boxes={};self.ratio_boxes={};self.score_boxes={};self.actual_labels={}
-        for col,t in enumerate(['题型','可用题数','抽取数量','比例 %','实际题数','每题分值']):grid.addWidget(QLabel(t),0,col)
+        self.column_headers=[]
+        for col,t in enumerate(['题型','可用题数','抽取数量','比例 %','实际题数','每题分值']):
+            label=QLabel(t);self.column_headers.append(label);grid.addWidget(label,0,col)
         for i,k in enumerate(TYPES,1):
             grid.addWidget(QLabel(TYPE_NAMES[k]),i,0);grid.addWidget(QLabel(str(self.available[k])),i,1)
             count=QSpinBox();count.setRange(0,100000);count.setValue(min(5,self.available[k]));self.count_boxes[k]=count;grid.addWidget(count,i,2)
@@ -268,8 +294,14 @@ class MainWindow(QMainWindow):
     def update_config(self,*_):
         sequential=self.nav.currentRow()==1 and self.practice_mode.currentIndex()==1
         ratio=self.sampling.currentIndex()==1
-        self.sampling.setEnabled(True);self.total_count.setEnabled(ratio);self.ratio_source.setEnabled(ratio)
+        self.sampling.setEnabled(True);self.total_count.setEnabled(True);self.ratio_source.setEnabled(True)
+        self.total_panel.setVisible(ratio);self.ratio_panel.setVisible(ratio)
+        self.column_headers[2].setVisible(not ratio and not sequential);self.column_headers[3].setVisible(ratio)
+        self.mode_help.setText('先设置总题数，再选择比例来源。自定义比例合计须为 100%；沿用题库比例会按当前可用题量计算。' if ratio else '顺序练习将依次练习题库中的全部题目；切换“按比例”可选取部分题目。' if sequential else '分别填写判断、单选、多选的抽取数量，总题数由三项相加。需要指定总题数和分配比例时，请切换“按比例”。')
         for k in TYPES:
+            self.count_boxes[k].setVisible(not ratio and not sequential)
+            self.ratio_boxes[k].setVisible(ratio)
+            self.ratio_boxes[k].setToolTip('当前沿用题库比例，切换比例来源为“自定义比例”即可编辑。' if self.ratio_source.currentIndex() else '填写该题型占总题数的百分比。')
             self.count_boxes[k].setEnabled(not sequential and not ratio)
             self.ratio_boxes[k].setEnabled(ratio and self.ratio_source.currentIndex()==0)
         try:

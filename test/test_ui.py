@@ -166,3 +166,17 @@ def test_practice_ratio_score_editable_with_keyboard_and_remembered(window,app):
     window.nav.setCurrentRow(2);app.processEvents()
     assert window.score_boxes['single'].value()==7
     assert window.score_boxes['single'].isEnabled()
+
+
+def test_configuration_explains_and_hides_unused_controls(window,app):
+    window.nav.setCurrentRow(1);app.processEvents()
+    assert window.total_panel.isHidden() and window.ratio_panel.isHidden()
+    assert '三项相加' in window.mode_help.text()
+    assert window.count_boxes['single'].isVisible()
+    assert not window.ratio_boxes['single'].isVisible()
+    window.sampling.setCurrentIndex(1);app.processEvents()
+    assert window.total_panel.isVisible() and window.ratio_panel.isVisible()
+    assert window.total_count.isEnabled() and window.ratio_source.isEnabled()
+    assert '100%' in window.mode_help.text()
+    assert not window.count_boxes['single'].isVisible()
+    assert window.ratio_boxes['single'].isEnabled()

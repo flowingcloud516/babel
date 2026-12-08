@@ -5,7 +5,7 @@ import sqlite3
 import subprocess
 import pytest
 
-EXE=Path(__file__).resolve().parents[1]/'dist/Babel/Babel.exe'
+EXE=Path(os.environ.get('BABEL_TEST_EXE',Path(__file__).resolve().parents[1]/'dist-soft/Babel/Babel.exe'))
 
 
 @pytest.mark.skipif(not EXE.is_file(),reason='Run scripts/build.ps1 first to verify the packaged application')

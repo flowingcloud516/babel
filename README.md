@@ -4,7 +4,7 @@
 
 ## 直接试用
 
-本机已生成 `dist/Babel/Babel.exe`，可以双击仓库根目录的 `start.bat` 启动。移动到其他 Windows 电脑时，需复制完整的 `dist/Babel` 文件夹，不能只复制 exe。打包产物不提交 Git，其他电脑可以按下文重新构建。
+最新版本请直接打开 `dist-soft/Babel/Babel.exe`。移动到其他 Windows 电脑时，需复制完整的 `dist-soft/Babel` 文件夹，不能只复制 exe。打包产物不提交 Git，其他电脑可以按下文重新构建。
 
 首次启动后创建题库，再导入 `examples/Babel-示例题库.xlsx` 体验三种题型。也可以在界面下载八列空模板。默认数据库位于 `%LOCALAPPDATA%\Babel\babel.db`，程序升级时保留该目录。使用 `Babel.exe --data-dir D:\MyBabelData` 可指定其他数据目录；同一目录只允许一个实例。
 
@@ -87,3 +87,5 @@ powershell -ExecutionPolicy Bypass -File scripts/build.ps1
 ## 当前修复版入口
 
 2026-12-08：练习模式也可编辑每题分值。因旧客户端运行时占用原打包目录，本轮完整修复包位于 `dist-fixed/Babel/`，请关闭旧窗口后直接打开其中的 Babel.exe。用户数据库路径不变。
+
+配置页已调整为按模式展示：按数量时只需填写各题型数量，总题数自动相加；按比例时填写总题数并选择比例来源。比例来源决定手动填写题型百分比，或按题库已有题量分配。每项均有标签与说明，界面使用 Fusion 控件、蓝灰色与圆角分区。最新包位于 dist-soft/Babel。

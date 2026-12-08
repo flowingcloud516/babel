@@ -233,7 +233,28 @@ class MainWindow(QMainWindow):
         self.auto=QCheckBox('判断 / 单选自动下一题（需要阅读解析时可关闭）');layout.addWidget(self.auto);self.auto.setVisible(not exam)
         self.config_summary=QLabel();self.config_summary.setWordWrap(True);layout.addWidget(self.config_summary);self.start_button=self.button('开始考试' if exam else '开始练习',self.start_session,True);layout.addWidget(self.start_button);self.body_layout.addStretch()
         for w in (self.sampling,self.ratio_source,self.practice_mode):w.currentIndexChanged.connect(self.update_config)
-        self.total_count.valueChanged.connect(self.update_config);self.pass_score.valueChanged.connect(self.update_config);self.update_config()
+        self.total_count.valueChanged.connect(self.update_config);self.pass_score.valueChanged.connect(self.update_config);self.restore_configuration();self.update_config()
+    def restore_configuration(self):
+        config=self.store.last_configuration(self.bank)
+        if not config:return
+        controls=[self.practice_mode,self.sampling,self.total_count,self.ratio_source,self.pass_score,self.time_limit,self.auto,*self.count_boxes.values(),*self.ratio_boxes.values(),*self.score_boxes.values()]
+        for control in controls:control.blockSignals(True)
+        try:
+            self.practice_mode.setCurrentIndex(int(config.get('practice_mode')=='sequential'))
+            self.sampling.setCurrentIndex(int(config.get('sampling')=='ratio'))
+            self.ratio_source.setCurrentIndex(int(config.get('ratio_source')=='bank'))
+            self.total_count.setValue(config.get('total_count',25))
+            for key in TYPES:
+                self.count_boxes[key].setValue(config.get('counts',{}).get(key,0))
+                self.ratio_boxes[key].setValue(config.get('ratios',{}).get(key,0))
+                self.score_boxes[key].setValue(config.get('scores',{}).get(key,self.score_boxes[key].value()))
+            passing=config.get('pass_score')
+            if passing is not None:self.pass_score.setValue(passing)
+            self.time_limit.setValue(max(1,int(config.get('limit_seconds',1800)/60)))
+            self.auto.setChecked(config.get('auto_next',False))
+        finally:
+            for control in controls:control.blockSignals(False)
+
     def config_values(self):
         sequential=self.nav.currentRow()==1 and self.practice_mode.currentIndex()==1
         ratio=self.sampling.currentIndex()==1

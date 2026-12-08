@@ -87,6 +87,17 @@ class Store:
             self._bank(db,bank)
             return [self.decode_question(r) for r in db.execute('SELECT * FROM questions WHERE bank_id=? AND deleted_at IS NULL ORDER BY id',(bank,))]
 
+    def last_configuration(self,bank):
+        """Practice and exams share the bank's last successfully started configuration."""
+        with self.connection() as db:
+            self._bank(db,bank)
+            row=db.execute('SELECT mode,config_json FROM sessions WHERE bank_id=? ORDER BY id DESC LIMIT 1',(bank,)).fetchone()
+            if not row:
+                return None
+            result=json.loads(row['config_json'])
+            result['practice_mode']='sequential' if row['mode']=='sequential' else 'random'
+            return result
+
     def counts(self,bank):
         result=dict.fromkeys(TYPES,0)
         for q in self.questions(bank):

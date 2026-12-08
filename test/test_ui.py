@@ -136,3 +136,15 @@ def test_manual_submit_wait_and_cancel_on_navigation(window,app):
     assert window.position==0 and '正确答案' in window.feedback.toPlainText()
     window.goto(2);QTest.qWait(3150);app.processEvents()
     assert window.position==2
+
+
+def test_restore_bank_configuration_across_practice_and_exam(window,app):
+    store=window.store
+    sid=store.start(window.bank,'exam',config(counts={'boolean':2,'single':1,'multiple':1},scores={'boolean':3,'single':5,'multiple':9}))
+    store.submit(sid)
+    window.nav.setCurrentRow(1);app.processEvents()
+    assert window.count_boxes['boolean'].value()==2
+    assert window.score_boxes['multiple'].value()==9
+    window.nav.setCurrentRow(2);app.processEvents()
+    assert window.count_boxes['boolean'].value()==2
+    assert window.score_boxes['multiple'].value()==9

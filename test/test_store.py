@@ -180,3 +180,17 @@ def test_fixed_question_type_order(populated,mode):
     store,bank=populated
     sid=store.start(bank,mode,config(sampling='ratio',total_count=5,ratios={'boolean':40,'single':40,'multiple':20}))
     assert [x['question']['type'] for x in store.items(sid)]==['boolean','boolean','single','single','multiple']
+
+
+def test_last_configuration_per_bank_and_restart(populated,clock):
+    store,bank=populated
+    assert store.last_configuration(bank) is None
+    sid=store.start(bank,'exam',config(counts={'boolean':2,'single':1,'multiple':1},scores={'boolean':3,'single':5,'multiple':9}))
+    store.submit(sid)
+    other=store.create_bank('隔离题库')
+    assert store.last_configuration(other) is None
+    assert Store(store.path,clock).last_configuration(bank)['scores']['multiple']==9
+    with pytest.raises(ValueError):store.start(bank,'exam',config(counts={'single':999}))
+    assert store.last_configuration(bank)['counts']['boolean']==2
+    sid=store.start(bank,'random',config(counts={'single':2}));store.submit(sid)
+    assert store.last_configuration(bank)['counts']['single']==2

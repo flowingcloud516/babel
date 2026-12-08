@@ -148,3 +148,21 @@ def test_restore_bank_configuration_across_practice_and_exam(window,app):
     window.nav.setCurrentRow(2);app.processEvents()
     assert window.count_boxes['boolean'].value()==2
     assert window.score_boxes['multiple'].value()==9
+
+
+def test_practice_ratio_score_editable_with_keyboard_and_remembered(window,app):
+    window.nav.setCurrentRow(1)
+    window.sampling.setCurrentIndex(1);window.total_count.setValue(5)
+    assert window.sampling.isEnabled()
+    window.sampling.setFocus();QTest.keyClick(window.sampling,Qt.Key.Key_Up)
+    assert window.sampling.currentIndex()==0
+    QTest.keyClick(window.sampling,Qt.Key.Key_Down)
+    assert window.sampling.currentIndex()==1
+    score=window.score_boxes['single']
+    assert score.isEnabled()
+    score.setFocus();score.selectAll();QTest.keyClicks(score,'7');QTest.keyClick(score,Qt.Key.Key_Tab)
+    assert score.value()==7
+    window.start_session();sid=window.sid;window.store.submit(sid);window.complete_session()
+    window.nav.setCurrentRow(2);app.processEvents()
+    assert window.score_boxes['single'].value()==7
+    assert window.score_boxes['single'].isEnabled()

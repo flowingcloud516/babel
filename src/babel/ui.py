@@ -225,7 +225,7 @@ class MainWindow(QMainWindow):
             count=QSpinBox();count.setRange(0,100000);count.setValue(min(5,self.available[k]));self.count_boxes[k]=count;grid.addWidget(count,i,2)
             ratio=QDoubleSpinBox();ratio.setRange(0,100);ratio.setDecimals(2);ratio.setValue(40 if i<3 else 20);self.ratio_boxes[k]=ratio;grid.addWidget(ratio,i,3)
             actual=QLabel('');self.actual_labels[k]=actual;grid.addWidget(actual,i,4)
-            score=QDoubleSpinBox();score.setRange(0,10000);score.setValue(2 if i==1 else 4 if i==2 else 8);self.score_boxes[k]=score;grid.addWidget(score,i,5);score.setEnabled(exam)
+            score=QDoubleSpinBox();score.setRange(0,10000);score.setValue(2 if i==1 else 4 if i==2 else 8);self.score_boxes[k]=score;grid.addWidget(score,i,5);score.setEnabled(True)
             count.valueChanged.connect(self.update_config);ratio.valueChanged.connect(self.update_config);score.valueChanged.connect(self.update_config)
         self.pass_score=QDoubleSpinBox();self.pass_score.setRange(0,100000000);self.pass_score.setValue(60);self.time_limit=QSpinBox();self.time_limit.setRange(1,1440);self.time_limit.setValue(30)
         if exam:

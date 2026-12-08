@@ -173,3 +173,10 @@ def test_latest_answer_drives_wrong_filter(populated):
     for correct in [False,True]:
         sid=store.start(bank,'sequential',config());q=store.items(sid,public=False)[0]['question'];selection=q['answer'] if correct else [next(o['id'] for o in q['options'] if o['id'] not in q['answer'])];store.answer(sid,1,selection);store.submit(sid)
         assert (q['id'] in store.statistics(bank)['wrong_ids'])== (not correct)
+
+
+@pytest.mark.parametrize('mode',['random','exam','sequential'])
+def test_fixed_question_type_order(populated,mode):
+    store,bank=populated
+    sid=store.start(bank,mode,config(sampling='ratio',total_count=5,ratios={'boolean':40,'single':40,'multiple':20}))
+    assert [x['question']['type'] for x in store.items(sid)]==['boolean','boolean','single','single','multiple']

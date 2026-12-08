@@ -53,6 +53,9 @@ def test_practice_submission_long_feedback_and_no_leak(window,app):
 def test_auto_next_and_multiple_requires_submit(window,app):
     window.nav.setCurrentRow(1);window.practice_mode.setCurrentIndex(1);window.auto.setChecked(True);window.start_session();app.processEvents()
     QTest.mouseClick(window.option_buttons[0],Qt.MouseButton.LeftButton);app.processEvents()
+    assert window.position==0
+    assert "正确答案" in window.feedback.toPlainText()
+    QTest.qWait(3150);app.processEvents()
     assert window.position==1
     window.goto(8);assert window.current_items[8]['question']['type']=='multiple'
     QTest.mouseClick(window.option_buttons[0],Qt.MouseButton.LeftButton);app.processEvents()
@@ -68,7 +71,7 @@ def test_exam_review_flag_and_timer(window,app,clock):
     QTest.mouseClick(window.option_buttons[0],Qt.MouseButton.LeftButton)
     window.flag.setChecked(True);app.processEvents()
     assert store.items(sid)[0]['flagged']==1
-    assert '已答' in window.answer_card.itemText(0) and '可疑' in window.answer_card.itemText(0)
+    assert '已答' in window.answer_card.itemText(window.answer_card.findData(0)) and '可疑' in window.answer_card.itemText(window.answer_card.findData(0))
     clock.advance(60);window.tick();app.processEvents()
     assert window.sid is None and store.session(sid)['status']=='submitted'
     window.review(sid);app.processEvents()
@@ -113,3 +116,23 @@ def test_wrapping_option_caption_click(window,app):
     assert captions
     QTest.mouseClick(captions[0],Qt.MouseButton.LeftButton);app.processEvents()
     assert window.option_buttons[0].isChecked()
+
+
+def test_invalid_ratio_still_editable_and_sequential_ratio(window,app):
+    window.nav.setCurrentRow(1);window.practice_mode.setCurrentIndex(1)
+    window.sampling.setCurrentIndex(1);window.total_count.setValue(5)
+    window.ratio_boxes['single'].setValue(10)
+    assert window.ratio_boxes['single'].isEnabled()
+    assert window.ratio_source.isEnabled()
+    window.ratio_boxes['single'].setValue(40)
+    assert window.start_button.isEnabled()
+    window.start_session()
+    assert len(window.store.items(window.sid))==5
+
+
+def test_manual_submit_wait_and_cancel_on_navigation(window,app):
+    window.nav.setCurrentRow(1);window.practice_mode.setCurrentIndex(1);window.start_session()
+    window.option_buttons[0].click();window.submit_answer()
+    assert window.position==0 and '正确答案' in window.feedback.toPlainText()
+    window.goto(2);QTest.qWait(3150);app.processEvents()
+    assert window.position==2

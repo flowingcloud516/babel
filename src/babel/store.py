@@ -122,7 +122,7 @@ class Store:
         questions=self.questions(bank)
         config=dict(config)
         available={k:sum(q['type']==k for q in questions) for k in TYPES}
-        if mode=='sequential':
+        if mode=='sequential' and config.get('sampling')!='ratio':
             counts=available
         elif config.get('sampling')=='ratio':
             weights=available if config.get('ratio_source')=='bank' else config.get('ratios',{})
@@ -140,9 +140,7 @@ class Store:
         selected=[]
         for k in TYPES:
             pool=[q for q in questions if q['type']==k]
-            selected.extend(pool if mode=='sequential' else random.SystemRandom().sample(pool,counts[k]))
-        if mode!='sequential':
-            random.SystemRandom().shuffle(selected)
+            selected.extend(pool[:counts[k]] if mode=='sequential' else random.SystemRandom().sample(pool,counts[k]))
         scores={k:float(config.get('scores',{}).get(k,0)) if mode=='exam' else 0 for k in TYPES}
         if any(not math.isfinite(x) or x<0 for x in scores.values()):
             raise ValueError('分值必须为有限非负数')

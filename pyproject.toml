@@ -19,7 +19,7 @@ babel-trainer = "babel.__main__:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-babel = ["schema.sql"]
+babel = ["schema.sql", "assets/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["test"]

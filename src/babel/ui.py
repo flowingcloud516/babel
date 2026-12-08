@@ -236,20 +236,26 @@ class MainWindow(QMainWindow):
         self.total_count.valueChanged.connect(self.update_config);self.pass_score.valueChanged.connect(self.update_config);self.update_config()
     def config_values(self):
         sequential=self.nav.currentRow()==1 and self.practice_mode.currentIndex()==1
-        ratio=self.sampling.currentIndex()==1 and not sequential
+        ratio=self.sampling.currentIndex()==1
         config={'sampling':'ratio' if ratio else 'count','total_count':self.total_count.value(),'ratio_source':'bank' if self.ratio_source.currentIndex()==1 else 'custom','ratios':{k:self.ratio_boxes[k].value() for k in TYPES},'counts':{k:self.count_boxes[k].value() for k in TYPES},'scores':{k:self.score_boxes[k].value() for k in TYPES},'pass_score':self.pass_score.value(),'limit_seconds':self.time_limit.value()*60,'auto_next':self.auto.isChecked()}
-        counts=self.available if sequential else allocate(config['total_count'],self.available if config['ratio_source']=='bank' else config['ratios']) if ratio else config['counts']
+        counts=self.available if sequential and not ratio else allocate(config['total_count'],self.available if config['ratio_source']=='bank' else config['ratios']) if ratio else config['counts']
         if ratio and config['ratio_source']=='custom' and not math.isclose(sum(config['ratios'].values()),100,abs_tol=1e-7):raise ValueError('比例合计必须为 100%')
         if not sum(counts.values()):raise ValueError('至少选择一道题')
         for k in TYPES:
             if counts[k]>self.available[k]:raise ValueError(f'{TYPE_NAMES[k]}题量不足，请调整数量或比例')
         return config,counts,sequential
     def update_config(self,*_):
+        sequential=self.nav.currentRow()==1 and self.practice_mode.currentIndex()==1
+        ratio=self.sampling.currentIndex()==1
+        self.sampling.setEnabled(True);self.total_count.setEnabled(ratio);self.ratio_source.setEnabled(ratio)
+        for k in TYPES:
+            self.count_boxes[k].setEnabled(not sequential and not ratio)
+            self.ratio_boxes[k].setEnabled(ratio and self.ratio_source.currentIndex()==0)
         try:
-            config,counts,sequential=self.config_values();ratio=self.sampling.currentIndex()==1 and not sequential
+            config,counts,sequential=self.config_values();ratio=self.sampling.currentIndex()==1
             for k in TYPES:
                 self.count_boxes[k].setEnabled(not sequential and not ratio);self.ratio_boxes[k].setEnabled(ratio and self.ratio_source.currentIndex()==0);self.actual_labels[k].setText(str(counts[k]))
-            self.total_count.setEnabled(ratio);self.ratio_source.setEnabled(ratio);self.sampling.setEnabled(not sequential)
+            self.total_count.setEnabled(ratio);self.ratio_source.setEnabled(ratio);self.sampling.setEnabled(True)
             total=sum(counts[k]*config['scores'][k] for k in TYPES)
             if self.nav.currentRow()==2 and (total<=0 or self.pass_score.value()>total):
                 raise ValueError(f'总分 {total:g} 分，及格线不能超过总分且总分必须大于零')
@@ -267,7 +273,7 @@ class MainWindow(QMainWindow):
             self.exam_remaining=max(0,(datetime.fromisoformat(s['deadline_at'])-self.store.clock()).total_seconds())
         self.show_question()
     def show_question(self):
-        self.loading=True;self.clear();s=self.store.session(self.sid);self.current_items=self.store.items(self.sid);item=self.current_items[self.position];q=item['question'];self.revealed=bool(item['answered_at'])
+        self.pending_next=None;self.loading=True;self.clear();s=self.store.session(self.sid);self.current_items=self.store.items(self.sid);item=self.current_items[self.position];q=item['question'];self.revealed=bool(item['answered_at'])
         self.body_layout.addWidget(heading(f"第 {self.position+1} / {len(self.current_items)} 题 · {TYPE_NAMES[q['type']]}"))
         top=QWidget();tl=QHBoxLayout(top);tl.setContentsMargins(0,0,0,0);self.clock_label=QLabel();tl.addWidget(self.clock_label);self.flag=QCheckBox('标记可疑');self.flag.setChecked(bool(item['flagged']));self.flag.setVisible(s['mode']=='exam');tl.addWidget(self.flag);self.auto_next=QCheckBox('自动下一题');self.auto_next.setChecked(self.auto_state);self.auto_next.setVisible(s['mode']!='exam');tl.addWidget(self.auto_next);tl.addStretch();self.body_layout.addWidget(top)
         stem=browser(q['stem']);stem.setMaximumHeight(150);self.body_layout.addWidget(stem)
@@ -283,8 +289,14 @@ class MainWindow(QMainWindow):
         self.auto_next.toggled.connect(lambda value:setattr(self,'auto_state',value))
         self.flag.toggled.connect(self.guarded(lambda:self.save_current(commit=s['mode']=='exam' or self.revealed)))
         card=QComboBox();self.answer_card=card;card.setMinimumWidth(330)
-        for i,x in enumerate(self.current_items):card.addItem(f"{i+1} · {'已答' if x['answered_at'] else '未答'}{' · 可疑' if x['flagged'] else ''}",i)
-        card.setCurrentIndex(self.position);card.activated.connect(self.guarded(lambda:self.goto(card.currentIndex())))
+        previous_kind=None
+        for i,x in enumerate(self.current_items):
+            if previous_kind!=x['question']['type']:
+                card.addItem('── '+TYPE_NAMES[x['question']['type']]+' ──',None)
+                card.model().item(card.count()-1).setEnabled(False)
+                previous_kind=x['question']['type']
+            card.addItem(f"{TYPE_NAMES[x['question']['type']]} / {i+1} · {'已答' if x['answered_at'] else '未答'}{' · 可疑' if x['flagged'] else ''}",i)
+        card.setCurrentIndex(card.findData(self.position));card.activated.connect(self.guarded(lambda:self.goto(card.currentData())))
         line=QWidget();bl=QHBoxLayout(line);bl.setContentsMargins(0,0,0,0);prev=self.button('上一题',lambda:self.goto(self.position-1));prev.setEnabled(self.position>0);bl.addWidget(prev);bl.addWidget(card)
         self.submit_answer_button=self.button('保存并下一题' if s['mode']=='exam' else '提交答案',self.submit_answer,True);bl.addWidget(self.submit_answer_button)
         if s['mode']!='exam':bl.addWidget(self.button('下一题',lambda:self.goto(self.position+1)))
@@ -296,15 +308,14 @@ class MainWindow(QMainWindow):
         elapsed=int(time.monotonic()-self.marked_at);self.marked_at+=elapsed
         self.store.answer(self.sid,self.position+1,self.selected(),self.flag.isChecked(),elapsed,commit=commit)
         for i,item in enumerate(self.store.items(self.sid)):
-            self.answer_card.setItemText(i,f"{i+1} · {'已答' if item['answered_at'] else '未答'}{' · 可疑' if item['flagged'] else ''}")
+            self.answer_card.setItemText(self.answer_card.findData(i),f"{TYPE_NAMES[item['question']['type']]} / {i+1} · {'已答' if item['answered_at'] else '未答'}{' · 可疑' if item['flagged'] else ''}")
     def selection_changed(self):
         if self.loading:return
         session=self.store.session(self.sid)
         auto=session['mode']!='exam' and self.auto_next.isChecked() and self.current_items[self.position]['question']['type']!='multiple'
         self.save_current(commit=session['mode']=='exam' or auto);self.revealed=auto
         if auto:
-            if self.position+1<len(self.current_items):self.position+=1
-            self.show_question()
+            self.show_question();self.schedule_next()
         elif session['mode']!='exam':
             self.feedback.setPlainText('选择已保存。点击“提交答案”查看解析。');self.enlarge_button.setEnabled(False)
     def submit_answer(self):
@@ -313,6 +324,16 @@ class MainWindow(QMainWindow):
         self.save_current(commit=True);self.revealed=True
         if session['mode']=='exam' and self.position+1<len(self.current_items):self.position+=1
         self.show_question()
+        if session['mode']!='exam':self.schedule_next()
+    def schedule_next(self):
+        if self.position+1>=len(self.current_items):return
+        token=(self.sid,self.position,time.monotonic());self.pending_next=token
+        self.submit_answer_button.setText('3 秒后进入下一题');self.submit_answer_button.setEnabled(False)
+        for button in self.option_buttons:button.setEnabled(False)
+        def advance():
+            if self.pending_next==token and self.sid==token[0] and self.position==token[1]:
+                self.goto(self.position+1)
+        QTimer.singleShot(3000,advance)
     def goto(self,index):
         if 0<=index<len(self.current_items):
             self.save_current(commit=self.store.session(self.sid)['mode']=='exam' or self.revealed);self.position=index;self.show_question()
@@ -342,7 +363,7 @@ class MainWindow(QMainWindow):
         if QMessageBox.question(self,'确认结束',f'还有 {empty} 道未提交答案，确定结束本次会话？')==QMessageBox.StandardButton.Yes and self.sid==sid:
             self.store.submit(sid);self.complete_session()
     def complete_session(self):
-        sid=self.sid;s=self.store.session(sid);self.sid=None;self.nav.setEnabled(True);self.bank_combo.setEnabled(True);self.nav.blockSignals(True);self.nav.setCurrentRow(3);self.nav.blockSignals(False);self.clear()
+        sid=self.sid;s=self.store.session(sid);self.sid=None;self.pending_next=None;self.nav.setEnabled(True);self.bank_combo.setEnabled(True);self.nav.blockSignals(True);self.nav.setCurrentRow(3);self.nav.blockSignals(False);self.clear()
         title='练习已结束'
         if s['mode']=='exam':title=f"考试结束：{s['earned_score']:g} / {s['total_score']:g} 分，{'已通过' if s['earned_score']>=s['pass_score'] else '未通过'}"
         self.body_layout.addWidget(heading(title));self.body_layout.addWidget(self.button('查看本次回顾',lambda:self.review(sid),True));self.body_layout.addWidget(self.button('返回浏览',self.browse_page));self.body_layout.addStretch()
@@ -397,17 +418,24 @@ class MainWindow(QMainWindow):
         def show():
             item=listing.currentItem()
             if not item:question.clear();feedback.clear();return
-            x=item.data(Qt.ItemDataRole.UserRole);q=x['question'];question.setPlainText(q['stem']+'\n\n'+'\n'.join(('☑ ' if o['id'] in x['selected'] else '□ ')+o['label']+'. '+o['text'] for o in q['options']));feedback.setPlainText(('★ 考试时标记可疑\n\n' if x['flagged'] else '')+explain(q,x['selected'],x['is_correct']))
+            x=item.data(Qt.ItemDataRole.UserRole)
+            if not x:return
+            q=x['question'];question.setPlainText(q['stem']+'\n\n'+'\n'.join(('☑ ' if o['id'] in x['selected'] else '□ ')+o['label']+'. '+o['text'] for o in q['options']));feedback.setPlainText(('★ 考试时标记可疑\n\n' if x['flagged'] else '')+explain(q,x['selected'],x['is_correct']))
         def refresh(*_):
             listing.clear()
+            previous_kind=None
             for x in items:
                 f=filter_box.currentIndex()
                 if f==1 and (not x['answered_at'] or x['is_correct']):continue
                 if f==2 and x['answered_at']:continue
                 if f==3 and not x['flagged']:continue
+                if previous_kind!=x['question']['type']:
+                    listing.addItem('── '+TYPE_NAMES[x['question']['type']]+' ──')
+                    listing.item(listing.count()-1).setFlags(Qt.ItemFlag.NoItemFlags)
+                    previous_kind=x['question']['type']
                 state='未答' if not x['answered_at'] else '正确' if x['is_correct'] else '错误'
                 listing.addItem(f"{x['position']} · {state}"+(' ★' if x['flagged'] else ''));listing.item(listing.count()-1).setData(Qt.ItemDataRole.UserRole,x)
-            listing.setCurrentRow(0);show()
+            listing.setCurrentRow(1 if listing.count()>1 else -1);show()
         listing.currentRowChanged.connect(show);filter_box.currentIndexChanged.connect(refresh);refresh();self.body_layout.addWidget(self.button('放大阅读解析',lambda:self.enlarge(feedback.toPlainText())))
     def stats_page(self):
         self.body_layout.addWidget(heading('题库统计'));mode=QComboBox();mode.addItems(['全部','仅练习','仅考试']);self.body_layout.addWidget(mode);content=QWidget();layout=QVBoxLayout(content);self.body_layout.addWidget(content,1)
@@ -442,4 +470,4 @@ class MainWindow(QMainWindow):
             try:
                 if not self.store.expired(self.store.session(self.sid)):self.save_current(commit=self.store.session(self.sid)['mode']=='exam' or self.revealed)
             except Exception as exc:self.error(exc);event.ignore();return
-        self.timer.stop();event.accept()
+        self.pending_next=None;self.timer.stop();event.accept()

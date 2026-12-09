@@ -9,7 +9,7 @@ from datetime import datetime
 from PySide6.QtCore import Qt, QTimer, QObject, Signal, QRunnable, QThreadPool
 from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QGridLayout,QLabel,
     QPushButton,QComboBox,QListWidget,QTableWidget,QTableWidgetItem,QHeaderView,QLineEdit,QCheckBox,
-    QSpinBox,QDoubleSpinBox,QTextBrowser,QSplitter,QMessageBox,QFileDialog,QInputDialog,QDialog,
+    QSlider,QSpinBox,QDoubleSpinBox,QTextBrowser,QSplitter,QMessageBox,QFileDialog,QInputDialog,QDialog,
     QDialogButtonBox,QAbstractItemView,QButtonGroup,QRadioButton,QProgressDialog,QTabWidget)
 from .domain import TYPES,TYPE_NAMES,HEADERS,allocate
 from .excel import read_excel,write_excel
@@ -39,6 +39,9 @@ QComboBox::drop-down {border: none; width: 26px;}
 QSpinBox::up-button,QDoubleSpinBox::up-button {border: none; background: #EDF3F6; border-top-right-radius: 8px; width: 22px;}
 QSpinBox::down-button,QDoubleSpinBox::down-button {border: none; background: #EDF3F6; border-bottom-right-radius: 8px; width: 22px;}
 QLineEdit:focus,QSpinBox:focus,QDoubleSpinBox:focus,QComboBox:focus {border: 1px solid #86ABB5;}
+QSlider::groove:horizontal {height: 8px; background: #DDE8EC; border-radius: 4px;}
+QSlider::sub-page:horizontal {background: #87ACB8; border-radius: 4px;}
+QSlider::handle:horizontal {background: #527C91; width: 20px; margin: -6px 0; border-radius: 10px;}
 QLabel#field {color: #71818B; font-size: 14px; padding-top: 6px;}
 
 '''
@@ -233,92 +236,82 @@ class MainWindow(QMainWindow):
             questions=self.store.questions(self.bank);fields=[i for i,c in enumerate(checks) if c.isChecked()]
             self.run_job(lambda:write_excel(path,questions,fields),lambda _:self.statusBar().showMessage('导出完成',5000))
     def config_page(self):
-        exam=self.nav.currentRow()==2;self.body_layout.addWidget(heading('模拟考试配置' if exam else '练习配置'))
+        self.start_button=None;exam=self.nav.currentRow()==2;self.body_layout.addWidget(heading('模拟考试配置' if exam else '练习配置'))
         wrapper=QWidget();wrapper.setObjectName('configCard');layout=QVBoxLayout(wrapper);layout.setContentsMargins(20,16,20,20);layout.setSpacing(14);self.body_layout.addWidget(wrapper)
         self.practice_mode=QComboBox();self.practice_mode.addItems(['抽题练习','顺序练习'])
         if not exam:
             layout.addWidget(QLabel('练习方式'));layout.addWidget(self.practice_mode)
-        row=QHBoxLayout();row.setSpacing(16)
-        def field(label,control):
-            panel=QWidget();v=QVBoxLayout(panel);v.setContentsMargins(0,0,0,0);caption=QLabel(label);caption.setObjectName('field');v.addWidget(caption);v.addWidget(control);row.addWidget(panel,1);return panel,caption
-        self.sampling=QComboBox();self.sampling.addItems(['按数量','按比例']);field('组题方式',self.sampling)
-        self.total_count=QSpinBox();self.total_count.setRange(1,100000);self.total_count.setValue(25)
-        self.total_panel,self.total_caption=field('总题数',self.total_count)
-        self.ratio_source=QComboBox();self.ratio_source.addItems(['自定义比例','沿用题库比例'])
-        self.ratio_panel,_=field('比例来源',self.ratio_source);layout.addLayout(row)
-        self.mode_help=QLabel();self.mode_help.setObjectName('help');self.mode_help.setWordWrap(True);layout.addWidget(self.mode_help)
-        grid=QGridLayout();layout.addLayout(grid);self.available=self.store.counts(self.bank);self.count_boxes={};self.ratio_boxes={};self.score_boxes={};self.actual_labels={}
-        self.column_headers=[]
-        for col,t in enumerate(['题型','可用题数','抽取数量','比例 %','实际题数','每题分值']):
-            label=QLabel(t);self.column_headers.append(label);grid.addWidget(label,0,col)
+        self.mode_help=QLabel('拖动各题型滑条或输入数量，双向同步。下方统一调整以按下滑条时的数量为基准。');self.mode_help.setWordWrap(True);layout.addWidget(self.mode_help)
+        grid=QGridLayout();layout.addLayout(grid);self.available=self.store.counts(self.bank);self.count_boxes={};self.count_sliders={};self.score_boxes={}
+        for col,title in enumerate(['题型','可用题数','抽取数量','拖动调整数量','每题分值']):grid.addWidget(QLabel(title),0,col)
+        grid.setColumnStretch(3,3)
         for i,k in enumerate(TYPES,1):
             grid.addWidget(QLabel(TYPE_NAMES[k]),i,0);grid.addWidget(QLabel(str(self.available[k])),i,1)
-            count=QSpinBox();count.setRange(0,100000);count.setValue(min(5,self.available[k]));self.count_boxes[k]=count;grid.addWidget(count,i,2)
-            ratio=QDoubleSpinBox();ratio.setRange(0,100);ratio.setDecimals(2);ratio.setValue(40 if i<3 else 20);self.ratio_boxes[k]=ratio;grid.addWidget(ratio,i,3)
-            actual=QLabel('');self.actual_labels[k]=actual;grid.addWidget(actual,i,4)
-            score=QDoubleSpinBox();score.setRange(0,10000);score.setValue(2 if i==1 else 4 if i==2 else 8);self.score_boxes[k]=score;grid.addWidget(score,i,5);score.setEnabled(True)
-            count.valueChanged.connect(self.update_config);ratio.valueChanged.connect(self.update_config);score.valueChanged.connect(self.update_config)
+            count=QSpinBox();count.setRange(0,self.available[k]);count.setValue(min(5,self.available[k]));self.count_boxes[k]=count;grid.addWidget(count,i,2)
+            slider=QSlider(Qt.Orientation.Horizontal);slider.setRange(0,self.available[k]);slider.setValue(count.value());self.count_sliders[k]=slider;grid.addWidget(slider,i,3)
+            count.valueChanged.connect(slider.setValue);slider.valueChanged.connect(count.setValue)
+            score=QDoubleSpinBox();score.setRange(0,10000);score.setValue([2,4,8][i-1]);self.score_boxes[k]=score;grid.addWidget(score,i,4)
+            count.valueChanged.connect(self.update_config);score.valueChanged.connect(self.update_config)
+        adjust=QHBoxLayout();layout.addLayout(adjust)
+        self.unified_sliders={}
+        for key,label in [('ratio','统一按当前比例调整'),('equal','统一按相同数量调整')]:
+            panel=QWidget();pv=QVBoxLayout(panel);pv.addWidget(QLabel(label));slider=QSlider(Qt.Orientation.Horizontal);slider.setRange(-100,100);slider.setValue(0);slider.setToolTip('向左减少，向右增加。松开后回中，下次从当前数量继续调整。');pv.addWidget(slider);pv.addWidget(QLabel('减少                         增加'));adjust.addWidget(panel);self.unified_sliders[key]=slider
+            slider.sliderPressed.connect(lambda key=key:self.begin_adjustment(key))
+            slider.valueChanged.connect(lambda value,key=key:self.apply_adjustment(key,value))
+            slider.sliderReleased.connect(lambda key=key:self.end_adjustment(key))
+        self.adjust_baseline={}
         self.pass_score=QDoubleSpinBox();self.pass_score.setRange(0,100000000);self.pass_score.setValue(60);self.time_limit=QSpinBox();self.time_limit.setRange(1,1440);self.time_limit.setValue(30)
         if exam:
             line=QHBoxLayout();line.addWidget(QLabel('及格线'));line.addWidget(self.pass_score);line.addWidget(QLabel('时限（分钟）'));line.addWidget(self.time_limit);layout.addLayout(line)
         self.auto=QCheckBox('判断 / 单选自动下一题（需要阅读解析时可关闭）');layout.addWidget(self.auto);self.auto.setVisible(not exam)
         self.config_summary=QLabel();self.config_summary.setWordWrap(True);layout.addWidget(self.config_summary);self.start_button=self.button('开始考试' if exam else '开始练习',self.start_session,True);layout.addWidget(self.start_button);self.body_layout.addStretch()
-        for w in (self.sampling,self.ratio_source,self.practice_mode):w.currentIndexChanged.connect(self.update_config)
-        self.total_count.valueChanged.connect(self.update_config);self.pass_score.valueChanged.connect(self.update_config);self.restore_configuration();self.update_config()
+        self.practice_mode.currentIndexChanged.connect(self.update_config)
+        self.pass_score.valueChanged.connect(self.update_config);self.restore_configuration();self.update_config()
     def restore_configuration(self):
         config=self.store.last_configuration(self.bank)
         if not config:return
-        controls=[self.practice_mode,self.sampling,self.total_count,self.ratio_source,self.pass_score,self.time_limit,self.auto,*self.count_boxes.values(),*self.ratio_boxes.values(),*self.score_boxes.values()]
-        for control in controls:control.blockSignals(True)
-        try:
-            self.practice_mode.setCurrentIndex(int(config.get('practice_mode')=='sequential'))
-            self.sampling.setCurrentIndex(int(config.get('sampling')=='ratio'))
-            self.ratio_source.setCurrentIndex(int(config.get('ratio_source')=='bank'))
-            self.total_count.setValue(config.get('total_count',25))
-            for key in TYPES:
-                self.count_boxes[key].setValue(config.get('counts',{}).get(key,0))
-                self.ratio_boxes[key].setValue(config.get('ratios',{}).get(key,0))
-                self.score_boxes[key].setValue(config.get('scores',{}).get(key,self.score_boxes[key].value()))
-            passing=config.get('pass_score')
-            if passing is not None:self.pass_score.setValue(passing)
-            self.time_limit.setValue(max(1,int(config.get('limit_seconds',1800)/60)))
-            self.auto.setChecked(config.get('auto_next',False))
-        finally:
-            for control in controls:control.blockSignals(False)
-
+        self.practice_mode.setCurrentIndex(int(config.get('practice_mode')=='sequential'))
+        for key in TYPES:
+            self.count_boxes[key].setValue(config.get('counts',{}).get(key,0))
+            self.score_boxes[key].setValue(config.get('scores',{}).get(key,self.score_boxes[key].value()))
+        if config.get('pass_score') is not None:self.pass_score.setValue(config['pass_score'])
+        self.time_limit.setValue(max(1,int(config.get('limit_seconds',1800)/60)));self.auto.setChecked(config.get('auto_next',False))
+    def begin_adjustment(self,key):
+        self.adjust_baseline[key]={k:self.count_boxes[k].value() for k in TYPES}
+    def end_adjustment(self,key):
+        slider=self.unified_sliders[key];slider.blockSignals(True);slider.setValue(0);slider.blockSignals(False);self.adjust_baseline.pop(key,None)
+    def apply_adjustment(self,key,value):
+        if key not in self.adjust_baseline:self.begin_adjustment(key)
+        base=self.adjust_baseline[key];active=[k for k in TYPES if self.available[k]>0]
+        if not active:return
+        if key=='equal':
+            low=-min(base[k] for k in active);high=min(self.available[k]-base[k] for k in active)
+            delta=round(value*(high if value>=0 else -low)/100)
+            values={k:base[k]+delta if k in active else 0 for k in TYPES}
+        else:
+            nonzero=[k for k in active if base[k]>0]
+            if not nonzero:
+                self.mode_help.setText('请先设置至少一种题型的数量，再按比例调整。');return
+            maximum=min(self.available[k]/base[k] for k in nonzero)
+            factor=1+value*((maximum-1) if value>=0 else 1)/100
+            total=round(sum(base.values())*factor)
+            values=allocate(total,base) if total>0 else dict.fromkeys(TYPES,0)
+            # At the capacity boundary, keep allocations within available quantities.
+            if any(values[k]>self.available[k] for k in TYPES):return
+        for k in TYPES:self.count_boxes[k].setValue(values[k])
+        self.mode_help.setText('已达到题量边界，统一调整停止。' if abs(value)==100 else '统一调整中；松开后回到中位，再次拖动以当前数量为基准。')
     def config_values(self):
         sequential=self.nav.currentRow()==1 and self.practice_mode.currentIndex()==1
-        ratio=self.sampling.currentIndex()==1
-        config={'sampling':'ratio' if ratio else 'count','total_count':self.total_count.value(),'ratio_source':'bank' if self.ratio_source.currentIndex()==1 else 'custom','ratios':{k:self.ratio_boxes[k].value() for k in TYPES},'counts':{k:self.count_boxes[k].value() for k in TYPES},'scores':{k:self.score_boxes[k].value() for k in TYPES},'pass_score':self.pass_score.value(),'limit_seconds':self.time_limit.value()*60,'auto_next':self.auto.isChecked()}
-        counts=self.available if sequential and not ratio else allocate(config['total_count'],self.available if config['ratio_source']=='bank' else config['ratios']) if ratio else config['counts']
-        if ratio and config['ratio_source']=='custom' and not math.isclose(sum(config['ratios'].values()),100,abs_tol=1e-7):raise ValueError('比例合计必须为 100%')
-        if not sum(counts.values()):raise ValueError('至少选择一道题')
-        for k in TYPES:
-            if counts[k]>self.available[k]:raise ValueError(f'{TYPE_NAMES[k]}题量不足，请调整数量或比例')
+        counts={k:self.count_boxes[k].value() for k in TYPES}
+        config={'sampling':'sliders','counts':counts,'scores':{k:self.score_boxes[k].value() for k in TYPES},'pass_score':self.pass_score.value(),'limit_seconds':self.time_limit.value()*60,'auto_next':self.auto.isChecked()}
+        if not sum(counts.values()):raise ValueError('请至少选择一道题')
         return config,counts,sequential
     def update_config(self,*_):
-        sequential=self.nav.currentRow()==1 and self.practice_mode.currentIndex()==1
-        ratio=self.sampling.currentIndex()==1
-        self.sampling.setEnabled(True);self.total_count.setEnabled(True);self.ratio_source.setEnabled(True)
-        self.total_panel.setVisible(ratio);self.ratio_panel.setVisible(ratio)
-        self.column_headers[2].setVisible(not ratio and not sequential);self.column_headers[3].setVisible(ratio)
-        self.mode_help.setText('先设置总题数，再选择比例来源。自定义比例合计须为 100%；沿用题库比例会按当前可用题量计算。' if ratio else '顺序练习将依次练习题库中的全部题目；切换“按比例”可选取部分题目。' if sequential else '分别填写判断、单选、多选的抽取数量，总题数由三项相加。需要指定总题数和分配比例时，请切换“按比例”。')
-        for k in TYPES:
-            self.count_boxes[k].setVisible(not ratio and not sequential)
-            self.ratio_boxes[k].setVisible(ratio)
-            self.ratio_boxes[k].setToolTip('当前沿用题库比例，切换比例来源为“自定义比例”即可编辑。' if self.ratio_source.currentIndex() else '填写该题型占总题数的百分比。')
-            self.count_boxes[k].setEnabled(not sequential and not ratio)
-            self.ratio_boxes[k].setEnabled(ratio and self.ratio_source.currentIndex()==0)
         try:
-            config,counts,sequential=self.config_values();ratio=self.sampling.currentIndex()==1
-            for k in TYPES:
-                self.count_boxes[k].setEnabled(not sequential and not ratio);self.ratio_boxes[k].setEnabled(ratio and self.ratio_source.currentIndex()==0);self.actual_labels[k].setText(str(counts[k]))
-            self.total_count.setEnabled(ratio);self.ratio_source.setEnabled(ratio);self.sampling.setEnabled(True)
-            total=sum(counts[k]*config['scores'][k] for k in TYPES)
-            if self.nav.currentRow()==2 and (total<=0 or self.pass_score.value()>total):
-                raise ValueError(f'总分 {total:g} 分，及格线不能超过总分且总分必须大于零')
-            self.config_summary.setText(f'实际共 {sum(counts.values())} 道'+(f'，总分 {total:g} 分。' if self.nav.currentRow()==2 else '。')+'比例尾数自动分配，题型不足时不会用其他题型补齐。')
-            self.start_button.setEnabled(True)
+            if not getattr(self,'start_button',None):return
+            config,counts,sequential=self.config_values();total=sum(counts[k]*config['scores'][k] for k in TYPES)
+            if self.nav.currentRow()==2 and (total<=0 or self.pass_score.value()>total):raise ValueError(f'总分 {total:g} 分，及格线不能超过总分且总分必须大于零')
+            self.config_summary.setText(f'本次共 {sum(counts.values())} 道'+(f' / 总分 {total:g} 分' if self.nav.currentRow()==2 else '')+'：'+'、'.join(f'{TYPE_NAMES[k]} {counts[k]} 道' for k in TYPES));self.start_button.setEnabled(True)
         except ValueError as exc:self.config_summary.setText(str(exc));self.start_button.setEnabled(False)
     def start_session(self):
         config,_,sequential=self.config_values();mode='exam' if self.nav.currentRow()==2 else 'sequential' if sequential else 'random';sid=self.store.start(self.bank,mode,config);self.open_session(sid)

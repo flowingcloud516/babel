@@ -24,15 +24,6 @@ def window(app,populated,monkeypatch):
     assert not errors,errors
 
 
-def test_ratio_configuration_and_preview(window,app):
-    window.nav.setCurrentRow(1);window.sampling.setCurrentIndex(1);window.total_count.setValue(5);app.processEvents()
-    assert [window.actual_labels[k].text() for k in ('boolean','single','multiple')]==['2','2','1']
-    assert window.start_button.isEnabled()
-    window.ratio_boxes['single'].setValue(30)
-    assert not window.start_button.isEnabled()
-    window.ratio_source.setCurrentIndex(1)
-    assert window.start_button.isEnabled()
-
 
 def test_practice_submission_long_feedback_and_no_leak(window,app):
     window.nav.setCurrentRow(1);window.practice_mode.setCurrentIndex(1);window.start_session();app.processEvents()
@@ -118,17 +109,6 @@ def test_wrapping_option_caption_click(window,app):
     assert window.option_buttons[0].isChecked()
 
 
-def test_invalid_ratio_still_editable_and_sequential_ratio(window,app):
-    window.nav.setCurrentRow(1);window.practice_mode.setCurrentIndex(1)
-    window.sampling.setCurrentIndex(1);window.total_count.setValue(5)
-    window.ratio_boxes['single'].setValue(10)
-    assert window.ratio_boxes['single'].isEnabled()
-    assert window.ratio_source.isEnabled()
-    window.ratio_boxes['single'].setValue(40)
-    assert window.start_button.isEnabled()
-    window.start_session()
-    assert len(window.store.items(window.sid))==5
-
 
 def test_manual_submit_wait_and_cancel_on_navigation(window,app):
     window.nav.setCurrentRow(1);window.practice_mode.setCurrentIndex(1);window.start_session()
@@ -152,12 +132,6 @@ def test_restore_bank_configuration_across_practice_and_exam(window,app):
 
 def test_practice_ratio_score_editable_with_keyboard_and_remembered(window,app):
     window.nav.setCurrentRow(1)
-    window.sampling.setCurrentIndex(1);window.total_count.setValue(5)
-    assert window.sampling.isEnabled()
-    window.sampling.setFocus();QTest.keyClick(window.sampling,Qt.Key.Key_Up)
-    assert window.sampling.currentIndex()==0
-    QTest.keyClick(window.sampling,Qt.Key.Key_Down)
-    assert window.sampling.currentIndex()==1
     score=window.score_boxes['single']
     assert score.isEnabled()
     score.setFocus();score.selectAll();QTest.keyClicks(score,'7');QTest.keyClick(score,Qt.Key.Key_Tab)
@@ -168,19 +142,6 @@ def test_practice_ratio_score_editable_with_keyboard_and_remembered(window,app):
     assert window.score_boxes['single'].isEnabled()
 
 
-def test_configuration_explains_and_hides_unused_controls(window,app):
-    window.nav.setCurrentRow(1);app.processEvents()
-    assert window.total_panel.isHidden() and window.ratio_panel.isHidden()
-    assert '三项相加' in window.mode_help.text()
-    assert window.count_boxes['single'].isVisible()
-    assert not window.ratio_boxes['single'].isVisible()
-    window.sampling.setCurrentIndex(1);app.processEvents()
-    assert window.total_panel.isVisible() and window.ratio_panel.isVisible()
-    assert window.total_count.isEnabled() and window.ratio_source.isEnabled()
-    assert '100%' in window.mode_help.text()
-    assert not window.count_boxes['single'].isVisible()
-    assert window.ratio_boxes['single'].isEnabled()
-
 
 def test_bank_table_click_switches_bank(window,app):
     other=window.store.create_bank('第二题库');window.refresh_banks();window.navigate();app.processEvents()
@@ -190,7 +151,7 @@ def test_bank_table_click_switches_bank(window,app):
 
 
 def test_last_question_next_disabled(window,app):
-    window.nav.setCurrentRow(1);window.practice_mode.setCurrentIndex(1);window.sampling.setCurrentIndex(0);window.start_session()
+    window.nav.setCurrentRow(1);window.practice_mode.setCurrentIndex(1);window.start_session()
     window.goto(len(window.current_items)-1);app.processEvents()
     button=next(b for b in window.body.findChildren(QPushButton) if b.text()=='最后一题')
     assert not button.isEnabled()
@@ -268,3 +229,43 @@ def test_statistics_all_mode_controls(window,app):
     for i in range(3):
         modes.setCurrentIndex(i);app.processEvents()
         assert any(t.isVisible() for t in window.body.findChildren(QTableWidget))
+
+
+def test_count_slider_sync_and_bounds(window,app):
+    window.nav.setCurrentRow(1)
+    window.count_sliders['single'].setValue(2)
+    assert window.count_boxes['single'].value()==2
+    window.count_boxes['single'].setValue(3)
+    assert window.count_sliders['single'].value()==3
+    window.count_boxes['single'].setValue(999)
+    assert window.count_boxes['single'].value()==4
+
+
+def test_unified_adjustments_and_neutral_reset(window,app):
+    window.nav.setCurrentRow(1)
+    for k,v in zip(('boolean','single','multiple'),(1,2,3)):window.count_boxes[k].setValue(v)
+    window.begin_adjustment('equal');window.unified_sliders['equal'].setValue(100)
+    assert [w.value() for w in window.count_boxes.values()]==[2,3,4]
+    window.end_adjustment('equal');assert window.unified_sliders['equal'].value()==0
+    for k,v in zip(('boolean','single','multiple'),(1,2,0)):window.count_boxes[k].setValue(v)
+    window.begin_adjustment('ratio');window.unified_sliders['ratio'].setValue(100)
+    assert [w.value() for w in window.count_boxes.values()]==[2,4,0]
+    window.end_adjustment('ratio')
+
+
+def test_slider_sequential_uses_selected_counts(window,app):
+    window.nav.setCurrentRow(1);window.practice_mode.setCurrentIndex(1)
+    for w in window.count_boxes.values():w.setValue(1)
+    window.start_session()
+    assert len(window.store.items(window.sid))==3
+
+
+def test_zero_counts_and_exam_total_validation(window,app):
+    window.nav.setCurrentRow(2)
+    for w in window.count_boxes.values():w.setValue(0)
+    assert not window.start_button.isEnabled()
+    window.begin_adjustment('ratio');window.unified_sliders['ratio'].setValue(50)
+    assert '至少一种' in window.mode_help.text()
+    window.end_adjustment('ratio');window.begin_adjustment('equal');window.unified_sliders['equal'].setValue(100)
+    assert [w.value() for w in window.count_boxes.values()]==[4,4,4]
+    window.pass_score.setValue(1);assert window.start_button.isEnabled()

@@ -133,7 +133,7 @@ class Store:
         questions=self.questions(bank)
         config=dict(config)
         available={k:sum(q['type']==k for q in questions) for k in TYPES}
-        if mode=='sequential' and config.get('sampling')!='ratio':
+        if mode=='sequential' and config.get('sampling') not in ('ratio','sliders'):
             counts=available
         elif config.get('sampling')=='ratio':
             weights=available if config.get('ratio_source')=='bank' else config.get('ratios',{})

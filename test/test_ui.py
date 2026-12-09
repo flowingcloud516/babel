@@ -180,3 +180,91 @@ def test_configuration_explains_and_hides_unused_controls(window,app):
     assert '100%' in window.mode_help.text()
     assert not window.count_boxes['single'].isVisible()
     assert window.ratio_boxes['single'].isEnabled()
+
+
+def test_bank_table_click_switches_bank(window,app):
+    other=window.store.create_bank('第二题库');window.refresh_banks();window.navigate();app.processEvents()
+    bank_table=next(t for t in window.body.findChildren(QTableWidget) if t.isVisible())
+    bank_table.cellClicked.emit(1,0);app.processEvents()
+    assert window.bank==other
+
+
+def test_last_question_next_disabled(window,app):
+    window.nav.setCurrentRow(1);window.practice_mode.setCurrentIndex(1);window.sampling.setCurrentIndex(0);window.start_session()
+    window.goto(len(window.current_items)-1);app.processEvents()
+    button=next(b for b in window.body.findChildren(QPushButton) if b.text()=='最后一题')
+    assert not button.isEnabled()
+
+
+def test_empty_review_buttons_disabled(window,app):
+    window.nav.setCurrentRow(3);app.processEvents()
+    buttons=[b for b in window.body.findChildren(QPushButton) if b.text()=='查看所选回顾']
+    assert len(buttons)==2 and all(not b.isEnabled() for b in buttons)
+
+
+def wait_job(window,app):
+    for _ in range(200):
+        QTest.qWait(15);app.processEvents()
+        if not window.busy:return
+    assert not window.busy
+
+
+def click_named(window,text):
+    buttons=[b for b in window.body.findChildren(QPushButton) if b.isVisible() and b.text()==text]
+    assert len(buttons)==1,text
+    QTest.mouseClick(buttons[0],Qt.MouseButton.LeftButton)
+
+
+def test_bank_buttons_create_rename_delete(window,app,monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+    monkeypatch.setattr(QInputDialog,'getText',lambda *a:('新增题库',True))
+    click_named(window,'新建题库');app.processEvents()
+    added=window.bank;assert window.store.banks()[-1]['name']=='新增题库'
+    monkeypatch.setattr(QInputDialog,'getText',lambda *a:('修改后题库',True))
+    click_named(window,'改名');app.processEvents()
+    assert window.store.banks()[-1]['name']=='修改后题库'
+    click_named(window,'删除题库');app.processEvents()
+    assert all(b['id']!=added for b in window.store.banks())
+
+
+def test_template_export_backup_restore_buttons(window,app,tmp_path,monkeypatch):
+    from PySide6.QtWidgets import QFileDialog,QDialog
+    from babel.excel import read_excel
+    output=tmp_path/'template.xlsx'
+    monkeypatch.setattr(QFileDialog,'getSaveFileName',lambda *a:(str(output),''))
+    click_named(window,'下载模板');wait_job(window,app);assert output.is_file()
+    output=tmp_path/'export.xlsx';monkeypatch.setattr(QDialog,'exec',lambda self:QDialog.DialogCode.Accepted)
+    click_named(window,'导出题库');wait_job(window,app)
+    assert len(read_excel(output).questions)==12
+    window.nav.setCurrentRow(5);app.processEvents();output=tmp_path/'backup.db'
+    click_named(window,'备份完整数据库');wait_job(window,app);assert output.is_file()
+    window.store.create_bank('恢复前额外题库')
+    monkeypatch.setattr(QFileDialog,'getOpenFileName',lambda *a:(str(output),''))
+    click_named(window,'从备份恢复');wait_job(window,app)
+    assert len(window.store.banks())==1
+
+
+def test_browse_filters_and_review_open_buttons(window,app):
+    from PySide6.QtWidgets import QTabWidget,QListWidget,QLineEdit
+    sid=window.store.start(window.bank,'exam',config());window.store.submit(sid)
+    window.nav.setCurrentRow(3);app.processEvents()
+    tabs=next(t for t in window.body.findChildren(QTabWidget) if t.isVisible())
+    search=next(w for w in window.body.findChildren(QLineEdit) if w.isVisible())
+    search.setText('does-not-exist');app.processEvents()
+    assert next(w for w in window.body.findChildren(QListWidget) if w.isVisible()).count()==0
+    search.clear();tabs.setCurrentIndex(1);app.processEvents()
+    click_named(window,'查看所选回顾');app.processEvents()
+    filters=next(c for c in window.body.findChildren(QComboBox) if c.isVisible())
+    for i in range(4):filters.setCurrentIndex(i);app.processEvents()
+    click_named(window,'放大阅读解析');app.processEvents()
+    assert '没有可阅读' in window.statusBar().currentMessage()
+    click_named(window,'返回浏览与记录');app.processEvents()
+    assert any(t.isVisible() for t in window.body.findChildren(QTabWidget))
+
+
+def test_statistics_all_mode_controls(window,app):
+    window.nav.setCurrentRow(4);app.processEvents()
+    modes=next(c for c in window.body.findChildren(QComboBox) if c.isVisible())
+    for i in range(3):
+        modes.setCurrentIndex(i);app.processEvents()
+        assert any(t.isVisible() for t in window.body.findChildren(QTableWidget))

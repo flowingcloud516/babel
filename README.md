@@ -89,3 +89,7 @@ powershell -ExecutionPolicy Bypass -File scripts/build.ps1
 2026-12-08：练习模式也可编辑每题分值。因旧客户端运行时占用原打包目录，本轮完整修复包位于 `dist-fixed/Babel/`，请关闭旧窗口后直接打开其中的 Babel.exe。用户数据库路径不变。
 
 配置页已调整为按模式展示：按数量时只需填写各题型数量，总题数自动相加；按比例时填写总题数并选择比例来源。比例来源决定手动填写题型百分比，或按题库已有题量分配。每项均有标签与说明，界面使用 Fusion 控件、蓝灰色与圆角分区。最新包位于 dist-soft/Babel。
+
+## 2026-12-09 控件检查版
+
+最新检查版直接运行 `dist-audit/Babel/Babel.exe`，数据目录保持不变。修复了题库表格切换、末题下一题、空回顾记录和无解析放大操作，逐页检查说明见 `docs/control-audit.md`。

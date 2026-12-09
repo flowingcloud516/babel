@@ -15,3 +15,4 @@ dist/
 .coverage
 dist-fixed/
 dist-soft/
+dist-audit/

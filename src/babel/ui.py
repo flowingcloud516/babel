@@ -394,12 +394,22 @@ class MainWindow(QMainWindow):
         for k in sorted({q['category1'] for q in questions}):cat1.addItem(k or '未分类',k)
         for k in TYPES:kind.addItem(TYPE_NAMES[k],k)
         for w in (cat1,cat2,kind,search,wrong):filters.addWidget(w)
-        bv.addLayout(filters);split=QSplitter();listing=QListWidget();detail=browser();split.addWidget(listing);split.addWidget(detail);split.setSizes([300,700]);bv.addWidget(split,1)
+        bv.addLayout(filters);split=QSplitter();listing=QListWidget();detail=browser();history_panel=browser();history_panel.setObjectName('questionHistory');right=QSplitter(Qt.Orientation.Vertical);right.addWidget(detail);right.addWidget(history_panel);right.setSizes([550,220]);split.addWidget(listing);split.addWidget(right);split.setSizes([300,700]);bv.addWidget(split,1)
         def show_item():
             item=listing.currentItem()
             if item:
                 q=item.data(Qt.ItemDataRole.UserRole);detail.setPlainText(q['stem']+'\n\n'+'\n'.join(o['label']+'. '+o['text'] for o in q['options'])+'\n\n'+explain(q))
-            else:detail.setPlainText('暂无符合条件的题目')
+                history=self.store.question_history(self.bank,q['id'])
+                lines=['做题记录',f"已做 {history['attempts']} 次    错误 {history['wrong']} 次    最近连续答对 {history['correct_streak']} 次",'仅统计已结束会话中的已作答题目，未答不计入；每次会话每题计一次。','']
+                if not history['recent']:lines.append('暂无做题记录。完成练习或考试后会显示在这里。')
+                else:
+                    lines.append('最近记录（最多 10 次，新到旧）')
+                    for record in history['recent']:
+                        when=datetime.fromisoformat(record['submitted_at']).astimezone().strftime('%Y-%m-%d %H:%M')
+                        mode={'exam':'模拟考试','random':'抽题练习','sequential':'顺序练习'}[record['mode']]
+                        lines.append(f"{when}  {mode}  {'正确' if record['is_correct'] else '错误'}"+('  ★ 可疑' if record['flagged'] else ''))
+                history_panel.setPlainText('\n'.join(lines))
+            else:detail.setPlainText('暂无符合条件的题目');history_panel.clear()
         def refresh(*_):
             listing.clear()
             for q in questions:

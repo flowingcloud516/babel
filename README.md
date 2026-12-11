@@ -4,7 +4,7 @@
 
 ## 直接试用
 
-最新版本请直接打开 `dist-themes/Babel/Babel.exe`。移动到其他 Windows 电脑时，需复制完整的 `dist-themes/Babel` 文件夹，不能只复制 exe。打包产物不提交 Git，其他电脑可以按下文重新构建。
+最新版本请直接打开 `dist-history/Babel/Babel.exe`。移动到其他 Windows 电脑时，需复制完整的 `dist-history/Babel` 文件夹，不能只复制 exe。打包产物不提交 Git，其他电脑可以按下文重新构建。
 
 首次启动后创建题库，再导入 `examples/Babel-示例题库.xlsx` 体验三种题型。也可以在界面下载八列空模板。默认数据库位于 `%LOCALAPPDATA%\Babel\babel.db`，程序升级时保留该目录。使用 `Babel.exe --data-dir D:\MyBabelData` 可指定其他数据目录；同一目录只允许一个实例。
 
@@ -105,3 +105,9 @@ powershell -ExecutionPolicy Bypass -File scripts/build.ps1
 主题覆盖主页面、下拉弹出列表、输入、数字框、滑条、表格、列表、答题卡、解析、工具提示、菜单和所有应用弹窗。文件选择使用Qt对话框，以保证软件配色一致。主题切换不重建业务页面，不清空选择和答案，也不重置考试截止时间。设置不可写时会提示并恢复之前的主题选项。
 
 验证记录见 docs/theme-validation.md，预览见 docs/screenshots/themes/。运行全部测试前可设置 BABEL_TEST_EXE 指定待验证的exe；默认检查dist-themes/Babel/Babel.exe。仅当带 --smoke-test 参数启动时，会在自检数据目录输出 smoke-theme.json 供测试核验，正常运行不产生该自检文件。
+
+## 单题做题记录
+
+题库浏览右侧下方新增独立记录区，显示当前题目的已做次数、错误次数、最近连续答对次数，以及最近10次结果（新到旧、含模式和可疑标记）。区域可拖动分隔线调节大小，沿用浅/深/跟随系统主题。
+
+只统计当前题库、当前题目在已提交练习或考试中的已作答记录，每会话每题计一次；未答和进行中会话不计入。连续正确从最新有效作答往前计算，遇错停止，未答不打断连续正确。直接使用已有历史记录，无需重新做题或迁移数据库。

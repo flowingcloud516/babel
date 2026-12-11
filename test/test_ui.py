@@ -269,3 +269,14 @@ def test_zero_counts_and_exam_total_validation(window,app):
     window.end_adjustment('ratio');window.begin_adjustment('equal');window.unified_sliders['equal'].setValue(100)
     assert [w.value() for w in window.count_boxes.values()]==[4,4,4]
     window.pass_score.setValue(1);assert window.start_button.isEnabled()
+
+
+def test_browse_question_history_panel(window,app):
+    from PySide6.QtWidgets import QTextBrowser,QListWidget
+    sid=window.store.start(window.bank,'sequential',config());q=window.store.items(sid,public=False)[0]['question'];window.store.answer(sid,1,q['answer']);window.store.submit(sid)
+    window.nav.setCurrentRow(3);app.processEvents()
+    panel=next(p for p in window.body.findChildren(QTextBrowser) if p.objectName()=='questionHistory' and p.isVisible())
+    assert '已做 1 次' in panel.toPlainText() and '最近连续答对 1 次' in panel.toPlainText()
+    listing=next(w for w in window.body.findChildren(QListWidget) if w.isVisible())
+    listing.setCurrentRow(1);app.processEvents()
+    assert '已做 0 次' in panel.toPlainText() and '暂无做题记录' in panel.toPlainText()

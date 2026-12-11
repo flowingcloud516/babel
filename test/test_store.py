@@ -194,3 +194,29 @@ def test_last_configuration_per_bank_and_restart(populated,clock):
     assert store.last_configuration(bank)['counts']['boolean']==2
     sid=store.start(bank,'random',config(counts={'single':2}));store.submit(sid)
     assert store.last_configuration(bank)['counts']['single']==2
+
+
+def test_question_history_counts_streak_and_ignored_unanswered(populated,clock):
+    store,bank=populated
+    question_id=store.questions(bank)[0]['id']
+    assert store.question_history(bank,question_id)['attempts']==0
+    for value in [True,False,True,True,None]:
+        sid=store.start(bank,'sequential',config());item=store.items(sid,public=False)[0];q=item['question']
+        if value is not None:
+            selected=q['answer'] if value else [next(o['id'] for o in q['options'] if o['id'] not in q['answer'])]
+            store.answer(sid,1,selected)
+        clock.advance(1);store.submit(sid)
+    history=store.question_history(bank,question_id)
+    assert (history['attempts'],history['wrong'],history['correct_streak'])==(4,1,2)
+    sid=store.start(bank,'sequential',config());store.answer(sid,1,[])
+    assert store.question_history(bank,question_id)==history
+
+
+def test_question_history_bank_isolation_and_limit(populated,clock):
+    store,bank=populated;question_id=store.questions(bank)[0]['id'];other=store.create_bank('其他')
+    with pytest.raises(ValueError):store.question_history(other,question_id)
+    for _ in range(12):
+        sid=store.start(bank,'sequential',config());q=store.items(sid,public=False)[0]['question'];store.answer(sid,1,q['answer']);clock.advance(1);store.submit(sid)
+    history=store.question_history(bank,question_id)
+    assert history['attempts']==history['correct_streak']==12 and len(history['recent'])==10
+    assert history['recent'][0]['session_id']==sid

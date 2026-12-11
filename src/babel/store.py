@@ -273,6 +273,20 @@ class Store:
                 sql+=' AND mode=?';args.append(mode)
             return [dict(r) for r in db.execute(sql+' ORDER BY id DESC',args)]
 
+    def question_history(self,bank,question_id):
+        """Only answered items in submitted sessions count as completed attempts."""
+        with self.connection() as db:
+            self._bank(db,bank)
+            if not db.execute('SELECT id FROM questions WHERE id=? AND bank_id=? AND deleted_at IS NULL',(question_id,bank)).fetchone():
+                raise ValueError('题目不属于当前题库或已删除')
+            rows=[dict(r) for r in db.execute("SELECT s.id AS session_id,s.mode,s.submitted_at,i.answered_at,i.is_correct,i.flagged FROM session_items i JOIN sessions s ON s.id=i.session_id WHERE i.question_id=? AND s.bank_id=? AND s.status='submitted' AND i.answered_at IS NOT NULL ORDER BY s.submitted_at DESC,s.id DESC,i.id DESC",(question_id,bank))]
+        correct=sum(bool(r['is_correct']) for r in rows)
+        streak=0
+        for row in rows:
+            if not row['is_correct']:break
+            streak+=1
+        return {'attempts':len(rows),'correct':correct,'wrong':len(rows)-correct,'correct_streak':streak,'recent':rows[:10]}
+
     def statistics(self,bank,mode=None):
         questions=self.questions(bank)
         sessions=self.history(bank,mode)

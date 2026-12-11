@@ -14,43 +14,7 @@ from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBo
 from .domain import TYPES,TYPE_NAMES,HEADERS,allocate
 from .excel import read_excel,write_excel
 
-STYLE='''
-QWidget {font-family: "Microsoft YaHei"; font-size: 16px; color: #253956;}
-QMainWindow, QDialog {background: #F3F6FB;}
-QLabel#heading {font-size: 25px; font-weight: bold; color: #263F4B; padding: 8px 0;}
-QLabel#muted {color: #63738A;}
-QListWidget#nav {background: #263F4B; color: white; border: 0; padding: 14px; font-size: 17px;}
-QListWidget#nav::item {padding: 15px 8px; border-radius: 9px;}
-QListWidget#nav::item:selected {background: #527C91;}
-QPushButton {background: white; border: 1px solid #D6DFEC; padding: 9px 16px; border-radius: 10px;}
-QPushButton:hover {background: #EAF1FF;}
-QPushButton#primary {background: #527C91; color: white; border: 0;}
-QPushButton:disabled, QPushButton#primary:disabled {background: #E4E9F1; color: #91A0B5;}
-QLineEdit,QSpinBox,QDoubleSpinBox,QComboBox {background: white; border: 1px solid #D6DFEC; border-radius: 9px; padding: 7px;}
-QTableWidget,QTextBrowser,QListWidget {background: white; border: 1px solid #DCE4EF; border-radius: 9px;}
-QHeaderView::section {background: #EAF1FB; padding: 10px; border: 0; font-weight: bold;}
-QRadioButton,QCheckBox {padding: 8px; spacing: 8px;}
-QTabBar::tab {padding: 10px 24px; background: #E8EEF8;}
-QTabBar::tab:selected {background: white; color: #527C91;}
-QWidget#configCard {background: #FFFFFF; border-radius: 14px;}
-QLabel#help {background: #EEF5F5; color: #4D6B70; padding: 12px; border-radius: 9px;}
-QSpinBox,QDoubleSpinBox,QComboBox {min-height: 26px; selection-background-color: #789EAE;}
-QComboBox::drop-down {border: none; width: 26px;}
-QSpinBox::up-button,QDoubleSpinBox::up-button {border: none; background: #EDF3F6; border-top-right-radius: 8px; width: 22px;}
-QSpinBox::down-button,QDoubleSpinBox::down-button {border: none; background: #EDF3F6; border-bottom-right-radius: 8px; width: 22px;}
-QLineEdit:focus,QSpinBox:focus,QDoubleSpinBox:focus,QComboBox:focus {border: 1px solid #86ABB5;}
-QSlider::groove:horizontal {height: 8px; background: #DDE8EC; border-radius: 4px;}
-QSlider::sub-page:horizontal {background: #87ACB8; border-radius: 4px;}
-QSlider::handle:horizontal {background: #527C91; width: 20px; margin: -6px 0; border-radius: 10px;}
-QLabel#field {color: #71818B; font-size: 14px; padding-top: 6px;}
-
-'''
-
-_ARROW_DIR=Path(__file__).with_name('assets').as_posix()
-STYLE += f"""
-QComboBox::down-arrow,QSpinBox::down-arrow,QDoubleSpinBox::down-arrow {{image: url({_ARROW_DIR}/down.svg); width: 12px; height: 10px;}}
-QSpinBox::up-arrow,QDoubleSpinBox::up-arrow {{image: url({_ARROW_DIR}/up.svg); width: 12px; height: 10px;}}
-"""
+from .theme import ThemeManager
 
 
 class OptionLabel(QLabel):
@@ -109,9 +73,9 @@ class Job(QRunnable):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self,store):
-        super().__init__();QApplication.instance().setStyle('Fusion');self.store=store;self.sid=None;self.position=0;self.loading=False;self.marked_at=time.monotonic();self.busy=False
-        self.setWindowTitle('Babel · 本地练题');self.resize(1280,820);self.setMinimumSize(1020,680);self.setStyleSheet(STYLE)
+    def __init__(self,store,theme=None):
+        super().__init__();self.store=store;self._owns_theme=theme is None;self.theme=theme or ThemeManager(QApplication.instance(),store.path.parent/'settings.json',self);self.sid=None;self.position=0;self.loading=False;self.marked_at=time.monotonic();self.busy=False
+        self.setWindowTitle('Babel · 本地练题');self.resize(1280,820);self.setMinimumSize(1020,680)
         root=QWidget();self.setCentralWidget(root);outer=QHBoxLayout(root);outer.setContentsMargins(0,0,0,0)
         self.nav=QListWidget();self.nav.setObjectName('nav');self.nav.setFixedWidth(190);self.nav.addItems(['题库管理','练习','模拟考试','浏览','统计','设置与备份']);outer.addWidget(self.nav)
         right=QWidget();r=QVBoxLayout(right);r.setContentsMargins(25,18,25,18);outer.addWidget(right,1)
@@ -337,6 +301,8 @@ class MainWindow(QMainWindow):
         if 'answer' in q:self.feedback.setPlainText(explain(q,item['selected'],item['is_correct']))
         else:self.feedback.setPlainText('考试交卷后显示答案与解析。' if s['mode']=='exam' else '选择答案后点击“提交答案”，在此查看解析。')
         self.enlarge_button.setEnabled('answer' in q)
+        self.feedback.setProperty('resultState',('success' if item['is_correct'] else 'error') if 'answer' in q and item['answered_at'] else '')
+        self.feedback.style().unpolish(self.feedback);self.feedback.style().polish(self.feedback)
         self.auto_next.toggled.connect(lambda value:setattr(self,'auto_state',value))
         self.flag.toggled.connect(self.guarded(lambda:self.save_current(commit=s['mode']=='exam' or self.revealed)))
         card=QComboBox();self.answer_card=card;card.setMinimumWidth(330)
@@ -369,7 +335,7 @@ class MainWindow(QMainWindow):
         if auto:
             self.show_question();self.schedule_next()
         elif session['mode']!='exam':
-            self.feedback.setPlainText('选择已保存。点击“提交答案”查看解析。');self.enlarge_button.setEnabled(False)
+            self.feedback.setProperty('resultState','');self.feedback.style().unpolish(self.feedback);self.feedback.style().polish(self.feedback);self.feedback.setPlainText('选择已保存。点击“提交答案”查看解析。');self.enlarge_button.setEnabled(False)
     def submit_answer(self):
         session=self.store.session(self.sid)
         if session['mode']!='exam' and not self.selected():raise ValueError('请先选择答案')
@@ -510,7 +476,18 @@ class MainWindow(QMainWindow):
             layout.addWidget(heading('分类表现'));layout.addWidget(table(['一层分类','已答次数','正确率'],[[k,v['answered'],f"{v['correct']/v['answered']:.0%}"] for k,v in data['categories'].items()]))
         mode.currentIndexChanged.connect(refresh);refresh()
     def settings_page(self):
+        self.body_layout.addWidget(heading('外观主题'))
+        self.theme_combo=QComboBox()
+        for label,value in [('浅色配色主题','light'),('深色配色主题','dark'),('跟随系统风格','system')]:self.theme_combo.addItem(label,value)
+        self.theme_combo.setCurrentIndex(self.theme_combo.findData(self.theme.mode));self.body_layout.addWidget(self.theme_combo)
+        self.theme_status=QLabel();self.theme_status.setWordWrap(True);self.body_layout.addWidget(self.theme_status)
+        self.theme_status.setText('切换立即生效并自动保存。浅色/深色固定软件配色；跟随系统会自动切换。')
+        self.theme_combo.currentIndexChanged.connect(self.change_theme)
         self.body_layout.addWidget(heading('本地数据与备份'));label=QLabel(f'数据库位置：{self.store.path}');label.setTextFormat(Qt.TextFormat.PlainText);label.setWordWrap(True);self.body_layout.addWidget(label);self.body_layout.addWidget(self.button('备份完整数据库',self.backup));self.body_layout.addWidget(self.button('从备份恢复',self.restore));self.body_layout.addWidget(QLabel('软件离线运行，无需登录。升级软件时请保留数据目录。'));self.body_layout.addStretch()
+    def change_theme(self,*_):
+        try:self.theme.set_mode(self.theme_combo.currentData())
+        except (OSError,ValueError) as exc:
+            self.theme_combo.blockSignals(True);self.theme_combo.setCurrentIndex(self.theme_combo.findData(self.theme.mode));self.theme_combo.blockSignals(False);self.error(exc)
     def backup(self):
         path,_=QFileDialog.getSaveFileName(self,'选择新的备份文件','Babel-backup.db','SQLite (*.db)')
         if path:self.run_job(lambda:self.store.backup(path),lambda _:QMessageBox.information(self,'完成','备份已保存'))
@@ -525,4 +502,6 @@ class MainWindow(QMainWindow):
             try:
                 if not self.store.expired(self.store.session(self.sid)):self.save_current(commit=self.store.session(self.sid)['mode']=='exam' or self.revealed)
             except Exception as exc:self.error(exc);event.ignore();return
-        self.pending_next=None;self.timer.stop();event.accept()
+        self.pending_next=None;self.timer.stop()
+        if self._owns_theme:self.theme.shutdown()
+        event.accept()

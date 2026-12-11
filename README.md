@@ -4,7 +4,7 @@
 
 ## 直接试用
 
-最新版本请直接打开 `dist-soft/Babel/Babel.exe`。移动到其他 Windows 电脑时，需复制完整的 `dist-soft/Babel` 文件夹，不能只复制 exe。打包产物不提交 Git，其他电脑可以按下文重新构建。
+最新版本请直接打开 `dist-themes/Babel/Babel.exe`。移动到其他 Windows 电脑时，需复制完整的 `dist-themes/Babel` 文件夹，不能只复制 exe。打包产物不提交 Git，其他电脑可以按下文重新构建。
 
 首次启动后创建题库，再导入 `examples/Babel-示例题库.xlsx` 体验三种题型。也可以在界面下载八列空模板。默认数据库位于 `%LOCALAPPDATA%\Babel\babel.db`，程序升级时保留该目录。使用 `Babel.exe --data-dir D:\MyBabelData` 可指定其他数据目录；同一目录只允许一个实例。
 
@@ -97,3 +97,11 @@ powershell -ExecutionPolicy Bypass -File scripts/build.ps1
 ## 当前滑条配置版
 
 直接打开 `dist-sliders/Babel/Babel.exe`。练习与考试配置均使用题型数量输入框和滑条双向同步，底部统一等比例或等数量增减；松开后回中并以当前数量重新取基准。题型数量上限为可用题量，统一调整碰到任一边界时整体停止。比例缩放保持0道题型为0；全部为0时先设置数量。顺序练习按配置数量取每类前N题，随机练习和考试在每类内随机抽取。分值不随数量调整，及格线仍由用户输入，成功开始后按题库记住设置。
+
+## 三种外观主题
+
+在“设置与备份 → 外观主题”选择浅色配色主题、深色配色主题或跟随系统风格。固定浅/深色不受Windows系统明暗影响；跟随系统根据Qt主题通知切换整套软件配色，无法识别时使用浅色。首次默认跟随系统。更改立即生效并保存到当前数据目录的 settings.json，和题库无关。
+
+主题覆盖主页面、下拉弹出列表、输入、数字框、滑条、表格、列表、答题卡、解析、工具提示、菜单和所有应用弹窗。文件选择使用Qt对话框，以保证软件配色一致。主题切换不重建业务页面，不清空选择和答案，也不重置考试截止时间。设置不可写时会提示并恢复之前的主题选项。
+
+验证记录见 docs/theme-validation.md，预览见 docs/screenshots/themes/。运行全部测试前可设置 BABEL_TEST_EXE 指定待验证的exe；默认检查dist-themes/Babel/Babel.exe。仅当带 --smoke-test 参数启动时，会在自检数据目录输出 smoke-theme.json 供测试核验，正常运行不产生该自检文件。

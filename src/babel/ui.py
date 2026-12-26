@@ -9,7 +9,7 @@ from datetime import datetime
 from PySide6.QtCore import Qt, QTimer, QObject, Signal, QRunnable, QThreadPool
 from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QGridLayout,QLabel,
     QPushButton,QComboBox,QListWidget,QTableWidget,QTableWidgetItem,QHeaderView,QLineEdit,QCheckBox,
-    QSlider,QSpinBox,QDoubleSpinBox,QTextBrowser,QSplitter,QMessageBox,QFileDialog,QInputDialog,QDialog,
+    QSlider,QSpinBox,QDoubleSpinBox,QTextBrowser,QScrollArea,QSplitter,QMessageBox,QFileDialog,QInputDialog,QDialog,
     QDialogButtonBox,QAbstractItemView,QButtonGroup,QRadioButton,QProgressDialog,QTabWidget)
 from .domain import TYPES,TYPE_NAMES,HEADERS,allocate
 from .excel import read_excel,write_excel
@@ -51,10 +51,16 @@ def browser(text=''):
 
 
 def explain(q,selected=None,correct=None):
+    details=answer_details(q,selected)
+    if selected is None:return details
+    result='回答正确' if correct else '未作答' if not selected else '回答错误'
+    return result+'\n'+details
+
+
+def answer_details(q,selected):
     labels={o['id']:o['label'] for o in q['options']}
     lines=[]
     if selected is not None:
-        lines.append('回答正确' if correct else '未作答' if not selected else '回答错误')
         lines.append('你的答案：'+('、'.join(labels[x] for x in selected) or '未作答'))
     lines += ['正确答案：'+'、'.join(labels[x] for x in q['answer']), '', '解析', q.get('explanation') or '暂无解析']
     return '\n'.join(lines)
@@ -291,18 +297,61 @@ class MainWindow(QMainWindow):
         self.pending_next=None;self.loading=True;self.clear();s=self.store.session(self.sid);self.current_items=self.store.items(self.sid);item=self.current_items[self.position];q=item['question'];self.revealed=bool(item['answered_at'])
         self.body_layout.addWidget(heading(f"第 {self.position+1} / {len(self.current_items)} 题 · {TYPE_NAMES[q['type']]}"))
         top=QWidget();tl=QHBoxLayout(top);tl.setContentsMargins(0,0,0,0);self.clock_label=QLabel();tl.addWidget(self.clock_label);self.flag=QCheckBox('标记可疑');self.flag.setChecked(bool(item['flagged']));self.flag.setVisible(s['mode']=='exam');tl.addWidget(self.flag);self.auto_next=QCheckBox('自动下一题');self.auto_next.setChecked(self.auto_state);self.auto_next.setVisible(s['mode']!='exam');tl.addWidget(self.auto_next);tl.addStretch();self.body_layout.addWidget(top)
-        stem=browser(q['stem']);stem.setMaximumHeight(150);self.body_layout.addWidget(stem)
-        split=QSplitter();left=QWidget();ll=QVBoxLayout(left);ll.setContentsMargins(0,0,10,0);self.option_buttons=[];self.group=QButtonGroup(self);self.group.setExclusive(q['type']!='multiple')
+        stem=browser(q['stem'])
+        stem.setObjectName('questionStem')
+        stem.setMaximumHeight(150)
+        self.body_layout.addWidget(stem)
+        split=QSplitter()
+        options=QScrollArea()
+        options.setObjectName('options')
+        options.setWidgetResizable(True)
+        left=QWidget()
+        ll=QVBoxLayout(left)
+        ll.setContentsMargins(0,0,10,0)
+        self.option_buttons=[]
+        self.group=QButtonGroup(left)
+        self.group.setExclusive(q['type']!='multiple')
         for o in q['options']:
-            cb=QCheckBox(o['label']+'. '+o['text']) if q['type']=='multiple' else QRadioButton(o['label']+'. '+o['text']);cb.setChecked(o['id'] in item['selected']);cb.setProperty('option_id',o['id']);cb.setMinimumHeight(48);self.group.addButton(cb);self.option_buttons.append(cb)
-            option_row=QWidget();option_layout=QHBoxLayout(option_row);option_layout.setContentsMargins(0,0,0,0);caption=OptionLabel(o['label']+'. '+o['text'],cb);caption.setWordWrap(True);caption.setTextFormat(Qt.TextFormat.PlainText);cb.setText('');option_layout.addWidget(cb);option_layout.addWidget(caption,1);ll.addWidget(option_row);cb.clicked.connect(self.guarded(self.selection_changed))
-        ll.addStretch();split.addWidget(left)
-        right=QWidget();rl=QVBoxLayout(right);rl.setContentsMargins(10,0,0,0);self.feedback=browser();rl.addWidget(self.feedback,1);self.enlarge_button=self.button('放大阅读解析',lambda:self.enlarge(self.feedback.toPlainText()));rl.addWidget(self.enlarge_button);split.addWidget(right);split.setSizes([500,500]);self.body_layout.addWidget(split,1)
-        if 'answer' in q:self.feedback.setPlainText(explain(q,item['selected'],item['is_correct']))
-        else:self.feedback.setPlainText('考试交卷后显示答案与解析。' if s['mode']=='exam' else '选择答案后点击“提交答案”，在此查看解析。')
-        self.enlarge_button.setEnabled('answer' in q)
-        self.feedback.setProperty('resultState',('success' if item['is_correct'] else 'error') if 'answer' in q and item['answered_at'] else '')
-        self.feedback.style().unpolish(self.feedback);self.feedback.style().polish(self.feedback)
+            cb=QCheckBox() if q['type']=='multiple' else QRadioButton()
+            cb.setChecked(o['id'] in item['selected'])
+            cb.setProperty('option_id',o['id'])
+            self.group.addButton(cb)
+            self.option_buttons.append(cb)
+            option_row=QWidget()
+            option_row.setObjectName('optionRow')
+            option_row.setMinimumHeight(60)
+            option_layout=QHBoxLayout(option_row)
+            option_layout.setContentsMargins(6,6,14,6)
+            caption=OptionLabel(o['label']+'. '+o['text'],cb)
+            caption.setWordWrap(True)
+            caption.setTextFormat(Qt.TextFormat.PlainText)
+            cb.setAccessibleName(caption.text())
+            tag=QLabel()
+            tag.setObjectName('answerTag')
+            option_layout.addWidget(cb)
+            option_layout.addWidget(caption,1)
+            option_layout.addWidget(tag)
+            ll.addWidget(option_row)
+            cb.clicked.connect(self.guarded(self.selection_changed))
+        ll.addStretch()
+        options.setWidget(left)
+        split.addWidget(options)
+        right=QWidget()
+        rl=QVBoxLayout(right)
+        rl.setContentsMargins(10,0,0,0)
+        self.result_label=QLabel()
+        self.result_label.setObjectName('answerResult')
+        self.result_label.setWordWrap(True)
+        rl.addWidget(self.result_label)
+        self.feedback=browser()
+        self.feedback.setObjectName('explanation')
+        rl.addWidget(self.feedback,1)
+        self.enlarge_button=self.button('放大阅读解析',lambda:self.enlarge(self.feedback.toPlainText()))
+        rl.addWidget(self.enlarge_button)
+        split.addWidget(right)
+        split.setSizes([500,500])
+        self.body_layout.addWidget(split,1)
+        self.update_feedback(item,s['mode']=='exam')
         self.auto_next.toggled.connect(lambda value:setattr(self,'auto_state',value))
         self.flag.toggled.connect(self.guarded(lambda:self.save_current(commit=s['mode']=='exam' or self.revealed)))
         card=QComboBox();self.answer_card=card;card.setMinimumWidth(330)
@@ -320,6 +369,43 @@ class MainWindow(QMainWindow):
             next_button=self.button('下一题' if self.position+1<len(self.current_items) else '最后一题',lambda:self.goto(self.position+1));next_button.setEnabled(self.position+1<len(self.current_items));bl.addWidget(next_button)
         bl.addWidget(self.button('交卷' if s['mode']=='exam' else '结束练习',self.finish_session));self.body_layout.addWidget(line)
         self.marked_at=time.monotonic();self.loading=False;self.update_clock()
+    def update_feedback(self,item,exam,editing=False):
+        q=item['question']
+        reveal=not exam and not editing and 'answer' in q and item['answered_at']
+        self.enlarge_button.setEnabled(bool(reveal))
+        self.result_label.setVisible(bool(reveal))
+        if reveal:
+            result='回答正确' if item['is_correct'] else '回答错误'
+            details=answer_details(q,item['selected'])
+            self.result_label.setText(result)
+            self.result_label.setProperty('resultState','success' if item['is_correct'] else 'error')
+            self.result_label.style().unpolish(self.result_label)
+            self.result_label.style().polish(self.result_label)
+            self.feedback.setPlainText(details)
+        elif exam:
+            self.feedback.setPlainText('考试交卷后显示答案与解析。')
+        else:
+            self.feedback.setPlainText('选择已保存。点击“提交答案”查看解析。' if editing else '选择答案后点击“提交答案”，在此查看解析。')
+        for button in self.option_buttons:
+            row=button.parentWidget()
+            tag=row.findChild(QLabel,'answerTag')
+            state=label=''
+            if reveal:
+                if button.property('option_id') in q['answer']:
+                    state='success'
+                    label='你选对了' if button.isChecked() else '漏选' if q['type']=='multiple' else '正确答案'
+                elif button.isChecked():
+                    state='error'
+                    label='错选' if q['type']=='multiple' else '你的选择'
+            tag.setText(label)
+            tag.setVisible(bool(label))
+            if row.property('resultState')!=state:
+                row.setProperty('resultState',state)
+                for widget in (row,*row.findChildren(QLabel)):
+                    widget.style().unpolish(widget)
+                    widget.style().polish(widget)
+                    widget.update()
+
     def selected(self):return [b.property('option_id') for b in self.option_buttons if b.isChecked()]
     def save_current(self,commit=False):
         if self.loading or self.sid is None:return
@@ -335,7 +421,7 @@ class MainWindow(QMainWindow):
         if auto:
             self.show_question();self.schedule_next()
         elif session['mode']!='exam':
-            self.feedback.setProperty('resultState','');self.feedback.style().unpolish(self.feedback);self.feedback.style().polish(self.feedback);self.feedback.setPlainText('选择已保存。点击“提交答案”查看解析。');self.enlarge_button.setEnabled(False)
+            self.update_feedback(self.current_items[self.position],exam=False,editing=True)
     def submit_answer(self):
         session=self.store.session(self.sid)
         if session['mode']!='exam' and not self.selected():raise ValueError('请先选择答案')

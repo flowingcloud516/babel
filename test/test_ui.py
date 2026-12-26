@@ -280,3 +280,61 @@ def test_browse_question_history_panel(window,app):
     listing=next(w for w in window.body.findChildren(QListWidget) if w.isVisible())
     listing.setCurrentRow(1);app.processEvents()
     assert '已做 0 次' in panel.toPlainText() and '暂无做题记录' in panel.toPlainText()
+
+
+@pytest.mark.parametrize('mode',['light','dark'])
+def test_practice_colors_and_editing(window,app,mode):
+    from babel.theme import COLORS
+    from PySide6.QtWidgets import QLabel,QTextBrowser
+    window.theme.set_mode(mode)
+    window.open_session(window.store.start(window.bank,'sequential',config()))
+    app.processEvents()
+    assert window.body.findChild(QTextBrowser,'questionStem').font().pixelSize()==22
+    assert window.feedback.font().pixelSize()==18
+    assert not window.result_label.isVisible()
+    window.option_buttons[1].click()
+    window.submit_answer()
+    app.processEvents()
+    def check_color(widget,key):
+        assert widget.palette().color(widget.backgroundRole()).name()==COLORS[mode][key].lower()
+    check_color(window.result_label,'error_bg')
+    check_color(window.option_buttons[0].parentWidget(),'success_bg')
+    check_color(window.option_buttons[1].parentWidget(),'error_bg')
+    assert window.feedback.palette().color(window.feedback.foregroundRole()).name()==COLORS[mode]['text'].lower()
+    window.goto(1)
+    window.option_buttons[0].click()
+    window.submit_answer()
+    app.processEvents()
+    check_color(window.result_label,'success_bg')
+    assert window.result_label.text()=='回答正确'
+    window.goto(1)
+    window.option_buttons[1].click()
+    app.processEvents()
+    assert not window.result_label.isVisible()
+    assert not window.enlarge_button.isEnabled()
+    assert all(not b.parentWidget().property('resultState') for b in window.option_buttons)
+    assert all(b.parentWidget().findChild(QLabel,'answerTag').isHidden() for b in window.option_buttons)
+
+
+def test_multiple_feedback_and_exam_privacy(window,app):
+    from PySide6.QtWidgets import QLabel
+    window.open_session(window.store.start(window.bank,'sequential',config()))
+    window.goto(next(i for i,item in enumerate(window.current_items) if item['question']['type']=='multiple'))
+    window.option_buttons[0].click()
+    window.option_buttons[1].click()
+    assert not window.result_label.isVisible()
+    window.submit_answer()
+    app.processEvents()
+    rows=[b.parentWidget() for b in window.option_buttons]
+    assert [r.findChild(QLabel,'answerTag').text() for r in rows]==['你选对了','错选','漏选']
+    assert [r.property('resultState') for r in rows]==['success','error','success']
+    assert window.result_label.text()=='回答错误'
+    window.finish_session()
+    window.open_session(window.store.start(window.bank,'exam',config()))
+    window.option_buttons[0].click()
+    window.submit_answer()
+    window.goto(0)
+    app.processEvents()
+    assert not window.result_label.isVisible()
+    assert '正确答案' not in window.feedback.toPlainText()
+    assert all(not b.parentWidget().property('resultState') for b in window.option_buttons)

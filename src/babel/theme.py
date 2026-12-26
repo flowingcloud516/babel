@@ -6,8 +6,8 @@ from PySide6.QtGui import QColor,QPalette
 from PySide6.QtWidgets import QApplication
 
 COLORS={
- 'light':dict(window='#F3F6FB',surface='#FFFFFF',alternate='#EEF3F7',text='#253956',muted='#5D6D82',border='#CBD8E2',accent='#456C80',accent_hover='#36596C',selected='#D9EAF1',selected_text='#163B50',disabled='#E4E9F1',disabled_text='#718096',nav='#263F4B',nav_text='#F1F6FA',track='#DDE8EC',progress='#9CBCCB',success='#176D50',error='#A63540',warning='#845C12'),
- 'dark':dict(window='#17212B',surface='#222F3C',alternate='#2B3B4B',text='#E4EDF5',muted='#A8BBCB',border='#506477',accent='#8EBCCB',accent_hover='#A6D1DF',selected='#3D6073',selected_text='#FFFFFF',disabled='#293643',disabled_text='#96A6B5',nav='#111B24',nav_text='#E4EDF5',track='#3D5263',progress='#3D6073',success='#8DD7B4',error='#FFADB4',warning='#E9CE8E')}
+ 'light':dict(window='#F3F6FB',surface='#FFFFFF',alternate='#EEF3F7',text='#253956',muted='#5D6D82',border='#CBD8E2',accent='#456C80',accent_hover='#36596C',selected='#D9EAF1',selected_text='#163B50',disabled='#E4E9F1',disabled_text='#718096',nav='#263F4B',nav_text='#F1F6FA',track='#DDE8EC',progress='#9CBCCB',success='#086344',success_bg='#DAF6E6',error='#9F1C31',error_bg='#FFE4E6',warning='#845C12'),
+ 'dark':dict(window='#17212B',surface='#222F3C',alternate='#2B3B4B',text='#E4EDF5',muted='#A8BBCB',border='#506477',accent='#8EBCCB',accent_hover='#A6D1DF',selected='#3D6073',selected_text='#FFFFFF',disabled='#293643',disabled_text='#96A6B5',nav='#111B24',nav_text='#E4EDF5',track='#3D5263',progress='#3D6073',success='#96F2C4',success_bg='#16463B',error='#FFB8BE',error_bg='#562D39',warning='#E9CE8E')}
 ASSETS=Path(__file__).with_name('assets')
 
 
@@ -48,8 +48,19 @@ def stylesheet(theme):
  QAbstractItemView::item:selected {{background:{c['selected']};color:{c['selected_text']};}}
  QAbstractItemView::item:hover {{background:{c['alternate']};}}
  QAbstractItemView::item:selected:hover {{background:{c['selected']};}}
- QTextBrowser[resultState="success"] {{color:{c['success']};}}
- QTextBrowser[resultState="error"] {{color:{c['error']};}}
+ QTextBrowser#questionStem, QTextBrowser#explanation, QWidget#optionRow QLabel, QLabel#answerResult {{
+   font-family:"Microsoft YaHei UI","Microsoft YaHei";font-size:18px;
+ }}
+ QTextBrowser#questionStem {{font-size:22px;font-weight:bold;padding:12px;}}
+ QTextBrowser#explanation {{padding:12px;}}
+ QScrollArea#options {{border:none;}}
+ QWidget#optionRow {{background:{c['surface']};border-radius:8px;}}
+ QWidget#optionRow QLabel#answerTag {{font-size:16px;}}
+ QLabel#answerResult {{font-size:22px;padding:12px 16px;border-radius:8px;}}
+ QWidget#optionRow[resultState="success"], QLabel#answerResult[resultState="success"] {{background:{c['success_bg']};}}
+ QWidget#optionRow[resultState="error"], QLabel#answerResult[resultState="error"] {{background:{c['error_bg']};}}
+ QWidget#optionRow[resultState="success"] QLabel, QLabel#answerResult[resultState="success"] {{color:{c['success']};font-weight:bold;}}
+ QWidget#optionRow[resultState="error"] QLabel, QLabel#answerResult[resultState="error"] {{color:{c['error']};font-weight:bold;}}
  QHeaderView {{background:{c['alternate']};color:{c['text']};border:0;}}
  QHeaderView::section,QTableCornerButton::section {{background:{c['alternate']};color:{c['text']};border:0;padding:8px;}}
  QTableWidget {{gridline-color:{c['border']};}}

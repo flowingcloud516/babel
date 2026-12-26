@@ -4,7 +4,7 @@
 
 ## 直接试用
 
-最新版本请直接打开 `dist-feedback/Babel/Babel.exe`。移动到其他 Windows 电脑时，需复制完整的 `dist-feedback/Babel` 文件夹，不能只复制 exe。打包产物不提交 Git，其他电脑可以按下文重新构建。
+在 [GitHub Releases](https://github.com/flowingcloud516/babel/releases/latest) 下载最新的 Windows x64 版 `Babel-v版本号-windows-x64.exe`，双击运行，无需安装 Python。旧版本和每版的中文更新日志可在[发布列表](https://github.com/flowingcloud516/babel/releases)查看。升级时先退出旧版，再启动新版。
 
 首次启动后创建题库，再导入 `examples/Babel-示例题库.xlsx` 体验三种题型。也可以在界面下载八列空模板。默认数据库位于 `%LOCALAPPDATA%\Babel\babel.db`，程序升级时保留该目录。使用 `Babel.exe --data-dir D:\MyBabelData` 可指定其他数据目录；同一目录只允许一个实例。
 
@@ -51,6 +51,21 @@ Qt 测试使用离屏模式，不会占用当前桌面。测试数据全部存�
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/build.ps1
 ```
+
+本地目录版需保留整个 `dist-feedback/Babel` 文件夹，包括 `_internal`。
+
+## 发布 Windows 独立版
+
+每次正式发布都要更新 `pyproject.toml` 中的版本号，并在 `docs/releases/v版本号.md` 写中文日志，说明主要变化、问题修复和升级方法。修复递增末位，增加功能递增中间位，涉及不兼容变更时递增首位。先将这些文件和代码推送到 main。
+
+在 Windows x64 开发环境中执行以下命令。第一条用于本地预演，第二条使用已登录的 GitHub CLI 正式发布。
+
+```powershell
+.venv\Scripts\python.exe scripts/release.py
+.venv\Scripts\python.exe scripts/release.py --publish
+```
+
+两条命令都会构建独立 exe，运行全部测试，并将程序和带 SHA-256 的日志放在 `dist/` 下。正式发布会检查工作区、远端 main 与同名标签，使用当前提交创建版本标签和 Release。程序通过 Release 附件分发。日常调试构建使用 `scripts/build.ps1`。
 
 ## 已实现流程
 

@@ -73,12 +73,32 @@ SQLite 存在客户端本机，无需数据库服务器。所有字段与 `schem
 | position | INTEGER | 是 | 无 | 本次固定题序，从 1 开始 |
 | snapshot_json | TEXT | 是 | 无 | 完整题目快照，含版本、分类、题干、选项、正确答案、解析 |
 | selected_json | TEXT | 是 | '[]' | 用户选择的选项 ID，未答为空列表 |
-| flagged | INTEGER | 是 | 0 | 可疑标记，0 否 1 是 |
+| flagged | INTEGER | 是 | 0 | 存疑标记，0 否 1 是 |
 | answered_at | TEXT | 否 | 无 | 首次提交答案时间，未答为空 |
 | is_correct | INTEGER | 否 | 无 | 计分后 0 错 1 对，未判分为空 |
 | possible_score | REAL | 是 | 0 | 此题满分 |
 | earned_score | REAL | 否 | 无 | 此题实际得分，未判分为空 |
 | elapsed_seconds | INTEGER | 是 | 0 | 本题累计耗时，秒 |
+
+## 题目收藏（favorites）
+
+| 字段 | 类型 | 必填 | 默认值 | 含义 |
+| --- | --- | --- | --- | --- |
+| question_id | INTEGER / 主键 | 是 | 无 | 关联 questions.id，存在即已收藏，取消收藏时删除该行 |
+
+v0.2.0 打开旧库或恢复旧版五表备份时自动补建收藏表。原来的五张表、主键和历史快照沿用版本 1 的格式。题库归属由题目决定。考试存疑沿用 session_items.flagged，作用范围是一场考试中的一道题。
+
+## 练习偏好与历史兼容
+
+| 位置 | 字段 | 默认值 | 含义 |
+| --- | --- | --- | --- |
+| sessions.config_json | auto_next_seconds | 3 | 提交后进入下一题的等待秒数，可设 1 至 60 |
+| sessions.config_json | prefer_less_practiced | false | 按题型先取历史作答次数较少的题目 |
+| sessions.config_json | shuffle_single | true | 仅在新建练习时重排单选题选项 |
+| session_items.snapshot_json 的 options | original_label | 可省略 | 乱序前的标号，供解析对照 |
+| session_items.snapshot_json | shuffle_note | 可省略 | 题目依赖选项顺序时保留原排列的说明 |
+
+乱序时调整快照中选项的位置和显示标号。判分使用选项 ID，继续作答与回顾直接读取快照。题目编辑在原 questions.id 上更新字段并递增 version，已有答题明细继续引用原快照。少做优先只统计已提交会话中 answered_at 有值的明细。
 
 ## JSON 示例与规则
 
@@ -91,7 +111,7 @@ SQLite 存在客户端本机，无需数据库服务器。所有字段与 `schem
 ## 约束和统计口径
 
 - 同一会话题序唯一、原题唯一，支持无放回抽题。题库与指纹联合索引不唯一，允许用户关闭去重。
-- 外键、题型、模式、状态和可疑标记由 SQL 约束；答案存在性、JSON 结构、分值及数量范围由业务层校验。跨题库关联也必须由业务层验证。
+- 外键、题型、模式、状态和存疑标记由 SQL 约束；答案存在性、JSON 结构、分值及数量范围由业务层校验。跨题库关联也必须由业务层验证。
 - 提交使用事务，条件更新 active 为 submitted，计分与状态一起提交。答题选择每次保存，练习离开页面时可恢复，考试关闭期间继续计时。
 - 练习可更新 selected_json，但统计只计最终提交会话。练习未完成时保留 active，结束时统一提交当次结果。
 - 正确率 = 正确的已答次数 / 已答次数。覆盖率 = 当前有效题目中曾作答的不同题数 / 当前有效题数，范围始终限定当前题库。未答单列，考试计零分；无分母时显示暂无数据。

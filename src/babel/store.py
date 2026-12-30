@@ -5,10 +5,16 @@ import json
 import math
 from pathlib import Path
 import random
+import re
 import sqlite3
 import time
+import unicodedata
 
 from .domain import TYPES, Question, allocate
+
+
+# Additive extension for original five-table v1 files and backups.
+FAVORITES_SQL = 'CREATE TABLE IF NOT EXISTS favorites(question_id INTEGER PRIMARY KEY REFERENCES questions(id) ON DELETE CASCADE)'
 
 
 def encode(value):
@@ -17,6 +23,32 @@ def encode(value):
 
 def utcnow():
     return datetime.now(timezone.utc)
+
+
+def depends_on_order(question):
+    parts=[question['stem'],*(o['text'] for o in question['options'])]
+    text=unicodedata.normalize('NFKC','\n'.join(parts))
+    if re.search(r'(?:以上|上述|上面|前述|前[两二三四])(?:各?个?选项|答案|说法|项|种)?\s*(?:都|全|均|皆|任一|所有|全部|综合|正确|错误)|\b(?:all|none|both) of the above\b',text,re.I):
+        return True
+    labels='|'.join(re.escape(o['label']) for o in question['options'])
+    label=rf'(?<![a-zA-Z0-9])(?:{labels})(?![a-zA-Z0-9])'
+    return bool(re.search(rf'{label}\s*(?:项|选项)?\s*(?:和|与|或|及|、|,|&|/|\+|and|or)\s*{label}|(?:选项|选|答案是)\s*{label}|{label}\s*(?:项|选项)',text,re.I))
+
+
+def shuffle_options(question,previous,rng):
+    """Keep grading IDs stable. Only change the new practice snapshot."""
+    if depends_on_order(question):
+        question['shuffle_note']='题目内容涉及选项顺序，本题保留原序。'
+        return
+    options=question['options']
+    labels=[o['label'] for o in options]
+    prior=[o['id'] for o in previous or options]
+    rng.shuffle(options)
+    if [o['id'] for o in options]==prior:
+        options[0],options[1]=options[1],options[0]
+    for label,option in zip(labels,options):
+        option['original_label']=option['label']
+        option['label']=label
 
 
 class Store:
@@ -33,6 +65,8 @@ class Store:
                     raise ValueError('无法识别未标记版本的数据库')
                 schema=Path(__file__).with_name('schema.sql').read_text(encoding='utf-8-sig')
                 db.executescript('BEGIN;\n'+schema+'\nPRAGMA user_version=1;\nCOMMIT;')
+            else:
+                db.execute(FAVORITES_SQL)
             db.execute('PRAGMA journal_mode=WAL')
 
     @contextmanager
@@ -87,6 +121,40 @@ class Store:
             self._bank(db,bank)
             return [self.decode_question(r) for r in db.execute('SELECT * FROM questions WHERE bank_id=? AND deleted_at IS NULL ORDER BY id',(bank,))]
 
+    def favorite_ids(self,bank):
+        with self.connection() as db:
+            self._bank(db,bank)
+            return {r[0] for r in db.execute('''SELECT q.id FROM questions q
+                JOIN favorites f ON f.question_id=q.id
+                WHERE q.bank_id=? AND q.deleted_at IS NULL''',(bank,))}
+
+    def _check_question(self,db,bank,question_id):
+        self._bank(db,bank)
+        if not db.execute('SELECT id FROM questions WHERE id=? AND bank_id=? AND deleted_at IS NULL',(question_id,bank)).fetchone():
+            raise ValueError('题目不属于当前题库或已删除')
+
+    def set_favorite(self,bank,question_id,enabled):
+        with self.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            self._check_question(db,bank,question_id)
+            if enabled:
+                db.execute('INSERT OR IGNORE INTO favorites(question_id) VALUES(?)',(question_id,))
+            else:
+                db.execute('DELETE FROM favorites WHERE question_id=?',(question_id,))
+
+    def update_question(self,bank,question_id,question: Question,expected_version):
+        with self.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            self._check_question(db,bank,question_id)
+            result=db.execute('''UPDATE questions SET category1=?,category2=?,type=?,stem=?,
+                options_json=?,answer_json=?,explanation=?,remark=?,fingerprint=?,version=version+1
+                WHERE id=? AND bank_id=? AND version=? AND deleted_at IS NULL''',
+                (question.category1,question.category2,question.type,question.stem,
+                 encode(question.options),encode(question.answer),question.explanation,
+                 question.remark,question.fingerprint,question_id,bank,expected_version))
+            if not result.rowcount:
+                raise ValueError('题目已被其他操作修改，请刷新后重试')
+
     def last_configuration(self,bank):
         """Practice and exams share the bank's last successfully started configuration."""
         with self.connection() as db:
@@ -127,6 +195,47 @@ class Store:
         with self.connection() as db:
             return [dict(r) for r in db.execute('SELECT * FROM imports WHERE bank_id=? ORDER BY id DESC',(bank,))]
 
+    @staticmethod
+    def _select_questions(db,bank,mode,config,questions):
+        counts=config['counts']
+        rng=random.SystemRandom()
+        attempts={}
+        prioritize=mode!='exam' and config.get('prefer_less_practiced',False)
+        if prioritize:
+            attempts=dict(db.execute('''SELECT i.question_id,count(*) FROM sessions s
+                JOIN session_items i ON i.session_id=s.id
+                WHERE s.bank_id=? AND s.status='submitted' AND i.answered_at IS NOT NULL
+                GROUP BY i.question_id''',(bank,)))
+        selected=[]
+        for kind in TYPES:
+            if not counts[kind]:
+                continue
+            pool=[q for q in questions if q['type']==kind]
+            if mode!='sequential':
+                if not prioritize:
+                    selected.extend(rng.sample(pool,counts[kind]))
+                    continue
+                rng.shuffle(pool)
+            if prioritize:
+                # Stable sort keeps the sequential or random tie order.
+                pool.sort(key=lambda q:attempts.get(q['id'],0))
+            selected.extend(pool[:counts[kind]])
+
+        if mode!='exam' and counts['single'] and config.get('shuffle_single',True):
+            # Join only the latest practice snapshot for each question.
+            rows=db.execute('''WITH latest AS (
+                SELECT i.question_id,max(s.id) AS session_id FROM sessions s
+                JOIN session_items i ON i.session_id=s.id
+                WHERE s.bank_id=? AND s.mode!='exam' AND s.status='submitted'
+                GROUP BY i.question_id)
+                SELECT i.question_id,i.snapshot_json FROM latest l
+                JOIN session_items i ON i.session_id=l.session_id AND i.question_id=l.question_id''',(bank,))
+            singles={q['id']:q for q in selected if q['type']=='single'}
+            previous={qid:json.loads(snapshot)['options'] for qid,snapshot in rows if qid in singles}
+            for qid,q in singles.items():
+                shuffle_options(q,previous.get(qid),rng)
+        return selected
+
     def start(self,bank,mode,config):
         if mode not in ('sequential','random','exam'):
             raise ValueError('无效的练习模式')
@@ -148,10 +257,6 @@ class Store:
             if counts[k]>available[k]:
                 raise ValueError(f'{k} 题量不足：需要 {counts[k]}，只有 {available[k]}')
         config['counts']=counts
-        selected=[]
-        for k in TYPES:
-            pool=[q for q in questions if q['type']==k]
-            selected.extend(pool[:counts[k]] if mode=='sequential' else random.SystemRandom().sample(pool,counts[k]))
         scores={k:float(config.get('scores',{}).get(k,0)) if mode=='exam' else 0 for k in TYPES}
         if any(not math.isfinite(x) or x<0 for x in scores.values()):
             raise ValueError('分值必须为有限非负数')
@@ -167,6 +272,7 @@ class Store:
             self._bank(db,bank)
             if db.execute("SELECT id FROM sessions WHERE status='active'").fetchone():
                 raise ValueError('请先结束或继续已有会话')
+            selected=self._select_questions(db,bank,mode,config,questions)
             sid=db.execute('INSERT INTO sessions(bank_id,mode,status,config_json,started_at,deadline_at,pass_score,total_score) VALUES(?,?,\'active\',?,?,?,?,?)',
                            (bank,mode,encode(config),now.isoformat(),deadline,passing,total)).lastrowid
             for pos,q in enumerate(selected,1):
@@ -276,9 +382,7 @@ class Store:
     def question_history(self,bank,question_id):
         """Only answered items in submitted sessions count as completed attempts."""
         with self.connection() as db:
-            self._bank(db,bank)
-            if not db.execute('SELECT id FROM questions WHERE id=? AND bank_id=? AND deleted_at IS NULL',(question_id,bank)).fetchone():
-                raise ValueError('题目不属于当前题库或已删除')
+            self._check_question(db,bank,question_id)
             rows=[dict(r) for r in db.execute("SELECT s.id AS session_id,s.mode,s.submitted_at,i.answered_at,i.is_correct,i.flagged FROM session_items i JOIN sessions s ON s.id=i.session_id WHERE i.question_id=? AND s.bank_id=? AND s.status='submitted' AND i.answered_at IS NOT NULL ORDER BY s.submitted_at DESC,s.id DESC,i.id DESC",(question_id,bank))]
         correct=sum(bool(r['is_correct']) for r in rows)
         streak=0
@@ -335,7 +439,10 @@ class Store:
             reference=sqlite3.connect(':memory:')
             try:
                 reference.executescript(Path(__file__).with_name('schema.sql').read_text(encoding='utf-8-sig'))
-                for table in ('banks','questions','imports','sessions','session_items'):
+                tables=['banks','questions','imports','sessions','session_items']
+                if candidate.execute("SELECT 1 FROM sqlite_master WHERE name='favorites' COLLATE NOCASE").fetchone():
+                    tables.append('favorites')
+                for table in tables:
                     expected=[(r[1],r[2]) for r in reference.execute(f'PRAGMA table_info({table})')]
                     actual=[(r[1],r[2]) for r in candidate.execute(f'PRAGMA table_info({table})')]
                     if expected!=actual:
@@ -348,6 +455,7 @@ class Store:
             self.backup(recovery)
             with self.connection() as target:
                 candidate.backup(target)
+                target.execute(FAVORITES_SQL)
             return recovery
         finally:
             candidate.close()

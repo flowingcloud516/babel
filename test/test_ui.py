@@ -62,7 +62,7 @@ def test_exam_review_flag_and_timer(window,app,clock):
     QTest.mouseClick(window.option_buttons[0],Qt.MouseButton.LeftButton)
     window.flag.setChecked(True);app.processEvents()
     assert store.items(sid)[0]['flagged']==1
-    assert '已答' in window.answer_card.itemText(window.answer_card.findData(0)) and '可疑' in window.answer_card.itemText(window.answer_card.findData(0))
+    assert '已做，存疑' in window.answer_card.itemText(window.answer_card.findData(0))
     clock.advance(60);window.tick();app.processEvents()
     assert window.sid is None and store.session(sid)['status']=='submitted'
     window.review(sid);app.processEvents()
@@ -287,7 +287,7 @@ def test_practice_colors_and_editing(window,app,mode):
     from babel.theme import COLORS
     from PySide6.QtWidgets import QLabel,QTextBrowser
     window.theme.set_mode(mode)
-    window.open_session(window.store.start(window.bank,'sequential',config()))
+    window.open_session(window.store.start(window.bank,'sequential',config(shuffle_single=False)))
     app.processEvents()
     assert window.body.findChild(QTextBrowser,'questionStem').font().pixelSize()==22
     assert window.feedback.font().pixelSize()==18
@@ -314,6 +314,96 @@ def test_practice_colors_and_editing(window,app,mode):
     assert not window.enlarge_button.isEnabled()
     assert all(not b.parentWidget().property('resultState') for b in window.option_buttons)
     assert all(b.parentWidget().findChild(QLabel,'answerTag').isHidden() for b in window.option_buttons)
+
+
+def test_delay_restored_after_exam_and_scoped_to_bank(window,app,monkeypatch):
+    from babel.question_ui import SubmissionDialog
+    monkeypatch.setattr(SubmissionDialog,'exec',lambda self:SubmissionDialog.DialogCode.Accepted)
+    other=window.store.create_bank('另一题库')
+    window.refresh_banks()
+    bank=window.bank
+    window.nav.setCurrentRow(1)
+    assert (window.auto_delay.minimum(),window.auto_delay.maximum(),window.auto_delay.value())==(1,60,3)
+    window.auto_delay.setValue(60)
+    window.auto.setChecked(True)
+    window.start_session()
+    window.finish_session()
+    window.nav.setCurrentRow(2)
+    app.processEvents()
+    assert not window.auto_delay.isVisible() and not window.auto.isVisible()
+    window.pass_score.setValue(1)
+    window.start_session()
+    window.option_buttons[0].click()
+    assert not window.next_timer.isActive() and '正确答案' not in window.feedback.toPlainText()
+    window.finish_session()
+    window.nav.setCurrentRow(1)
+    assert window.auto_delay.value()==60 and window.auto.isChecked()
+    window.bank_combo.setCurrentIndex(window.bank_combo.findData(other))
+    assert window.auto_delay.value()==3 and not window.auto.isChecked()
+    window.bank_combo.setCurrentIndex(window.bank_combo.findData(bank))
+    assert window.auto_delay.value()==60
+
+
+def test_practice_delay_and_submission_hint(window,app):
+    window.nav.setCurrentRow(1)
+    window.practice_mode.setCurrentIndex(1)
+    window.auto_delay.setValue(1)
+    window.start_session()
+    assert '提交答案' in window.feedback.toPlainText()
+    window.auto_next.setChecked(True)
+    assert '点击选项即提交' in window.feedback.toPlainText()
+    window.auto_next.setChecked(False)
+    assert '提交答案' in window.feedback.toPlainText()
+    window.auto_next.setChecked(True)
+    window.option_buttons[0].click()
+    assert window.submit_answer_button.text().startswith('1 秒')
+    QTest.qWait(1200)
+    assert window.position==1
+    window.goto(8)
+    assert '提交答案' in window.feedback.toPlainText()
+    window.option_buttons[0].click()
+    assert not window.next_timer.isActive()
+    window.submit_answer()
+    assert window.next_timer.isActive() and window.submit_answer_button.text().startswith('1 秒')
+    window.goto(len(window.current_items)-1)
+    window.option_buttons[0].click()
+    window.submit_answer()
+    assert not window.next_timer.isActive()
+
+
+def test_manual_countdown_and_cancellation(window,app):
+    window.open_session(window.store.start(window.bank,'sequential',config(auto_next_seconds=2)))
+    window.option_buttons[0].click()
+    window.submit_answer()
+    assert window.submit_answer_button.text().startswith('2 秒')
+    QTest.qWait(1150)
+    assert window.submit_answer_button.text().startswith('1 秒')
+    window.goto(1)
+    assert not window.next_timer.isActive()
+    QTest.qWait(1050)
+    assert window.position==1
+
+
+@pytest.mark.parametrize('mode',['sequential','exam'])
+def test_adjustable_stem_size_and_navigation(window,app,mode):
+    window.resize(1280,820)
+    window.open_session(window.store.start(window.bank,mode,config()))
+    app.processEvents()
+    split=window.stem_splitter
+    assert split.orientation()==Qt.Orientation.Vertical
+    assert split.widget(0).height()>=215
+    assert split.widget(1).orientation()==Qt.Orientation.Horizontal
+    split.moveSplitter(320,1)
+    sizes=split.sizes()
+    assert sizes[0]>=300
+    window.goto(1)
+    app.processEvents()
+    assert abs(window.stem_splitter.sizes()[0]-sizes[0])<=2
+    window.resize(1020,680)
+    app.processEvents()
+    window.stem_splitter.moveSplitter(1000,1)
+    assert window.stem_splitter.sizes()[1]>=240
+    assert window.feedback.height()>0 and window.option_buttons[0].isVisible()
 
 
 def test_multiple_feedback_and_exam_privacy(window,app):

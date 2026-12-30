@@ -4,9 +4,12 @@ import json
 from pathlib import Path
 import sqlite3
 import subprocess
+import tomllib
 import pytest
 
-EXE=Path(os.environ.get('BABEL_TEST_EXE',Path(__file__).resolve().parents[1]/'dist-feedback/Babel/Babel.exe'))
+ROOT=Path(__file__).resolve().parents[1]
+VERSION=tomllib.loads((ROOT/'pyproject.toml').read_text(encoding='utf-8'))['project']['version']
+EXE=Path(os.environ.get('BABEL_TEST_EXE',ROOT/'dist'/f'Babel-v{VERSION}-windows-x64.exe'))
 
 
 @pytest.mark.skipif(not EXE.is_file(),reason='Run scripts/build.ps1 first to verify the packaged application')
@@ -20,7 +23,8 @@ def test_windows_package_starts_without_source_path(tmp_path):
     with sqlite3.connect(data/'babel.db') as db:
         assert db.execute('PRAGMA integrity_check').fetchone()[0]=='ok'
         assert db.execute('PRAGMA user_version').fetchone()[0]==1
-        assert db.execute("SELECT count(*) FROM sqlite_master WHERE type='table'").fetchone()[0]==5
+        tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        assert {'banks','imports','questions','sessions','session_items','favorites'}<=tables
 
 
 @pytest.mark.skipif(not EXE.is_file(),reason='Build first')

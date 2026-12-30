@@ -97,6 +97,9 @@ def stylesheet(theme):
  QProgressBar::chunk {{background:{c['progress']};border-radius:5px;}}
  QStatusBar {{background:{c['window']};color:{c['muted']};}}
  QSplitter::handle {{background:{c['border']};}}
+ QSplitter#stemSplitter::handle:vertical {{background:transparent;}}
+ QLabel#stemGrip {{background:{c['border']};border-radius:2px;}}
+ QSplitter#stemSplitter::handle:vertical:hover {{background:{c['alternate']};}}
  '''
 
 

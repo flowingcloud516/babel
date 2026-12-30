@@ -2,6 +2,7 @@ import json
 import sqlite3
 import pytest
 from babel.store import Store
+from babel.domain import parse_question
 from conftest import make_question,config
 
 
@@ -220,3 +221,169 @@ def test_question_history_bank_isolation_and_limit(populated,clock):
     history=store.question_history(bank,question_id)
     assert history['attempts']==history['correct_streak']==12 and len(history['recent'])==10
     assert history['recent'][0]['session_id']==sid
+
+
+def test_favorites_isolated_from_flags_and_banks(populated,clock):
+    store,bank=populated
+    other=store.create_bank('另一个题库')
+    for mode in ('exam','sequential'):
+        sid=store.start(bank,mode,config())
+        first,second=store.items(sid)[:2]
+        qid=first['question_id']
+        store.answer(sid,second['position'],[],flagged=True)
+        for _ in range(2):
+            store.set_favorite(bank,qid,True)
+        assert Store(store.path,clock).favorite_ids(bank)=={qid}
+        assert not store.favorite_ids(other)
+        with pytest.raises(ValueError):
+            store.set_favorite(other,qid,False)
+        store.submit(sid)
+        assert [i['flagged'] for i in store.items(sid)[:2]]==[0,1]
+        store.set_favorite(bank,qid,False)
+        assert not store.favorite_ids(bank)
+        assert store.items(sid)[1]['flagged']
+
+
+def test_edits_keep_identity_attempts_and_snapshots(populated):
+    store,bank=populated
+    sid=store.start(bank,'sequential',config())
+    source=store.items(sid,public=False)[0]['question']
+    qid=source['id']
+    store.set_favorite(bank,qid,True)
+    edited=parse_question(['消防','检查','single','新题干','A. 甲\nB. 乙','B','新解析','新备注'])
+    other=store.create_bank('其他')
+    with pytest.raises(ValueError):
+        store.update_question(other,qid,edited,source['version'])
+    store.update_question(bank,qid,edited,source['version'])
+    with pytest.raises(ValueError):
+        store.update_question(bank,qid,make_question(),source['version'])
+    updated=store.questions(bank)[0]
+    assert (updated['id'],updated['version'],updated['import_id'])==(qid,source['version']+1,source['import_id'])
+    assert updated['fingerprint']==edited.fingerprint
+    for key,value in edited.to_dict().items():
+        assert updated[key]==value
+    assert store.import_questions(bank,[edited],'again')['skipped']==1
+    store.answer(sid,1,source['answer'])
+    store.submit(sid)
+    assert store.items(sid)[0]['question']==source
+    assert store.items(sid)[0]['is_correct']
+    assert store.question_history(bank,qid)['attempts']==1
+    assert store.favorite_ids(bank)=={qid}
+    next_sid=store.start(bank,'sequential',config(shuffle_single=False))
+    assert next(i['question'] for i in store.items(next_sid,public=False) if i['question_id']==qid)==updated
+
+
+def test_original_v1_open_restore_and_new_backup(populated,clock,tmp_path):
+    store,bank=populated
+    sid=store.start(bank,'sequential',config(shuffle_single=False))
+    q=store.items(sid,public=False)[0]['question']
+    store.answer(sid,1,q['answer'],flagged=True)
+    store.submit(sid)
+    legacy=tmp_path/'original.db'
+    store.backup(legacy)
+    with sqlite3.connect(legacy) as db:
+        db.execute('DROP TABLE favorites')
+        assert db.execute("SELECT count(*) FROM sqlite_master WHERE type='table'").fetchone()[0]==5
+        assert db.execute('PRAGMA user_version').fetchone()[0]==1
+    original_copy=tmp_path/'original-copy.db'
+    original_copy.write_bytes(legacy.read_bytes())
+    for current in (Store(original_copy,clock),store):
+        if current is store:
+            current.restore(legacy)
+        assert current.favorite_ids(bank)==set()
+        assert current.items(sid)[0]['flagged']
+        assert current.question_history(bank,q['id'])['attempts']==1
+        current.set_favorite(bank,q['id'],True)
+        assert current.favorite_ids(bank)=={q['id']}
+    backup=tmp_path/'updated.db'
+    store.backup(backup)
+    store.set_favorite(bank,q['id'],False)
+    store.restore(backup)
+    assert store.favorite_ids(bank)=={q['id']}
+    with sqlite3.connect(legacy) as db:
+        assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='favorites'").fetchone()
+
+
+def test_invalid_favorites_backup_preserves_current_data(populated,tmp_path):
+    store,bank=populated
+    qid=store.questions(bank)[0]['id']
+    store.set_favorite(bank,qid,True)
+    invalid=tmp_path/'bad.db'
+    store.backup(invalid)
+    with sqlite3.connect(invalid) as db:
+        db.executescript('DROP TABLE favorites; CREATE TABLE favorites(wrong TEXT)')
+    with pytest.raises(ValueError):
+        store.restore(invalid)
+    assert store.favorite_ids(bank)=={qid}
+
+
+@pytest.mark.parametrize('mode',['sequential','random'])
+def test_fewer_completed_attempts_per_type(populated,mode):
+    store,bank=populated
+    kinds=('boolean','single','multiple')
+    groups=[[q['id'] for q in store.questions(bank) if q['type']==kind] for kind in kinds]
+    for run_mode in ('sequential','exam'):
+        sid=store.start(bank,run_mode,config(counts=dict.fromkeys(kinds,4)))
+        for item in store.items(sid,public=False):
+            group=groups[kinds.index(item['question']['type'])]
+            index=group.index(item['question_id'])
+            if index==0 or (index==1 and run_mode=='exam'):
+                store.answer(sid,item['position'],item['question']['answer'])
+            elif index==2 and run_mode=='sequential':
+                store.answer(sid,item['position'],item['question']['answer'],commit=False)
+        store.submit(sid)
+    sid=store.start(bank,mode,config(sampling='sliders',counts=dict.fromkeys(kinds,3),prefer_less_practiced=True))
+    ids=[i['question_id'] for i in store.items(sid)]
+    for n,group in enumerate(groups):
+        chunk=ids[n*3:n*3+3]
+        assert set(chunk[:2])==set(group[2:])
+        if mode=='sequential':
+            assert chunk[:2]==group[2:]
+        assert chunk[2]==group[1]
+    store.submit(sid)
+    sid=store.start(bank,'sequential',config(sampling='sliders'))
+    assert [i['question_id'] for i in store.items(sid)]==[g[0] for g in groups]
+
+
+def test_single_label_shuffle_stable_and_scored_by_id(store,bank,clock):
+    question=parse_question(['分类','','single','选择颜色','1. 蓝色\n2. 绿色','1','应选 1。'])
+    store.import_questions(bank,[question],'seed')
+    source=store.questions(bank)[0]
+    previous=source['options']
+    for mode in ('sequential','random','sequential','random'):
+        sid=store.start(bank,mode,config(counts={'single':1}))
+        snapshot=store.items(sid)[0]['question']
+        options=snapshot['options']
+        assert [o['id'] for o in options]!=[o['id'] for o in previous]
+        assert [o['label'] for o in options]==['1','2']
+        assert {o['original_label'] for o in options}=={'1','2'}
+        assert Store(store.path,clock).items(sid)[0]['question']==snapshot
+        correct=next(o['id'] for o in options if o['text']=='蓝色')
+        store.answer(sid,1,[correct])
+        store.submit(sid)
+        reviewed=store.items(sid)[0]
+        assert reviewed['is_correct'] and reviewed['question']['answer']==[correct]
+        assert reviewed['question']['options']==options
+        previous=options
+    assert store.questions(bank)==[source]
+
+
+@pytest.mark.parametrize('dependent',['以上皆是','上述选项都正确','A 和 B','Ａ、Ｂ 均正确','All of the above'])
+def test_order_dependent_options_preserved(store,bank,dependent):
+    question=parse_question(['','','single','选择描述','A. 甲\nB. 乙\nC. '+dependent,'C','解析'])
+    store.import_questions(bank,[question],'seed')
+    sid=store.start(bank,'sequential',config())
+    q=store.items(sid)[0]['question']
+    assert q['options']==question.options and q['shuffle_note']
+
+
+@pytest.mark.parametrize('mode,settings',[('exam',{'shuffle_single':True,'prefer_less_practiced':True}),
+                                         ('random',{'shuffle_single':False}),('sequential',{})])
+def test_unchanged_source_order_for_exams_and_other_types(populated,mode,settings):
+    store,bank=populated
+    originals={q['id']:q for q in store.questions(bank)}
+    sid=store.start(bank,mode,config(**settings))
+    for item in store.items(sid,public=False):
+        q=item['question']
+        if mode!='sequential' or q['type']!='single':
+            assert q==originals[q['id']]

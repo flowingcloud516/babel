@@ -13,8 +13,12 @@ from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBo
     QDialogButtonBox,QAbstractItemView,QButtonGroup,QRadioButton,QProgressDialog,QTabWidget)
 from .domain import TYPES,TYPE_NAMES,HEADERS,allocate
 from .excel import read_excel,write_excel
+from .question_ui import QuestionEditor, SubmissionDialog, answer_status
 
 from .theme import ThemeManager
+
+AUTO_SUBMIT_TEXT = '判断题和单选题点击即提交'
+DEFAULT_DELAY = 3
 
 
 class OptionLabel(QLabel):
@@ -63,6 +67,11 @@ def answer_details(q,selected):
     if selected is not None:
         lines.append('你的答案：'+('、'.join(labels[x] for x in selected) or '未作答'))
     lines += ['正确答案：'+'、'.join(labels[x] for x in q['answer']), '', '解析', q.get('explanation') or '暂无解析']
+    if q.get('shuffle_note'):
+        lines.extend(['',q['shuffle_note']])
+    elif any(o.get('original_label',o['label'])!=o['label'] for o in q['options']):
+        mapping='，'.join(f"原题 {o['original_label']} 对应本题 {o['label']}" for o in q['options'])
+        lines.extend(['',mapping])
     return '\n'.join(lines)
 
 
@@ -90,6 +99,11 @@ class MainWindow(QMainWindow):
         self.nav.currentRowChanged.connect(self.navigate);self.bank_combo.currentIndexChanged.connect(self.navigate)
         self.refresh_banks();self.nav.setCurrentRow(0)
         self.timer=QTimer(self);self.timer.timeout.connect(self.tick);self.timer.start(500)
+        self.next_timer=QTimer(self)
+        self.next_timer.setSingleShot(True)
+        self.next_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self.next_timer.timeout.connect(self.guarded(self.update_countdown))
+        self.submission_dialog=None
         active=self.store.recover()
         if active:
             self.sid=active[0]['id'];self.bank_combo.setCurrentIndex(self.bank_combo.findData(active[0]['bank_id']));self.open_session(self.sid)
@@ -133,7 +147,14 @@ class MainWindow(QMainWindow):
         try:[None,self.config_page,self.config_page,self.browse_page,self.stats_page][idx]()
         except Exception as exc:self.error(exc)
     def bank_page(self):
-        self.body_layout.addWidget(heading('题库管理'))
+        header=QWidget()
+        row=QHBoxLayout(header)
+        row.setContentsMargins(0,0,0,0)
+        row.addWidget(heading('题库管理'),1)
+        manage=self.button('题目管理',self.manage_questions)
+        manage.setEnabled(self.bank is not None)
+        row.addWidget(manage)
+        self.body_layout.addWidget(header)
         bar=QWidget();b=QHBoxLayout(bar);b.setContentsMargins(0,0,0,0)
         for name,fn in [('新建题库',self.create_bank),('改名',self.rename_bank),('删除题库',self.delete_bank),('导入 Excel',self.import_excel),('导出题库',self.export_excel),('下载模板',self.template)]:
             button=self.button(name,fn,name=='导入 Excel');button.setEnabled(self.bank is not None or name in ('新建题库','下载模板'));b.addWidget(button)
@@ -146,6 +167,10 @@ class MainWindow(QMainWindow):
         self.body_layout.addWidget(heading('导入记录'))
         logs=self.store.imports(self.bank) if self.bank else []
         self.body_layout.addWidget(table(['时间','文件','成功','跳过'],[[x['created_at'],x['filename'],x['accepted'],x['skipped']] for x in logs]),1)
+    def manage_questions(self):
+        dialog=QuestionEditor(self,self.store,self.bank)
+        dialog.exec()
+        dialog.deleteLater()
     def create_bank(self):
         name,ok=QInputDialog.getText(self,'新建题库','题库名称')
         if ok:
@@ -207,10 +232,13 @@ class MainWindow(QMainWindow):
             self.run_job(lambda:write_excel(path,questions,fields),lambda _:self.statusBar().showMessage('导出完成',5000))
     def config_page(self):
         self.start_button=None;exam=self.nav.currentRow()==2;self.body_layout.addWidget(heading('模拟考试配置' if exam else '练习配置'))
-        wrapper=QWidget();wrapper.setObjectName('configCard');layout=QVBoxLayout(wrapper);layout.setContentsMargins(20,16,20,20);layout.setSpacing(14);self.body_layout.addWidget(wrapper)
+        wrapper=QWidget();wrapper.setObjectName('configCard');layout=QVBoxLayout(wrapper);layout.setContentsMargins(18,12,18,14);layout.setSpacing(7);self.body_layout.addWidget(wrapper)
         self.practice_mode=QComboBox();self.practice_mode.addItems(['抽题练习','顺序练习'])
         if not exam:
-            layout.addWidget(QLabel('练习方式'));layout.addWidget(self.practice_mode)
+            mode_line=QHBoxLayout()
+            mode_line.addWidget(QLabel('练习方式'))
+            mode_line.addWidget(self.practice_mode,1)
+            layout.addLayout(mode_line)
         self.mode_help=QLabel('拖动各题型滑条或输入数量，双向同步。下方统一调整以按下滑条时的数量为基准。');self.mode_help.setWordWrap(True);layout.addWidget(self.mode_help)
         grid=QGridLayout();layout.addLayout(grid);self.available=self.store.counts(self.bank);self.count_boxes={};self.count_sliders={};self.score_boxes={}
         for col,title in enumerate(['题型','可用题数','抽取数量','拖动调整数量','每题分值']):grid.addWidget(QLabel(title),0,col)
@@ -225,7 +253,14 @@ class MainWindow(QMainWindow):
         adjust=QHBoxLayout();layout.addLayout(adjust)
         self.unified_sliders={}
         for key,label in [('ratio','统一按当前比例调整'),('equal','统一按相同数量调整')]:
-            panel=QWidget();pv=QVBoxLayout(panel);pv.addWidget(QLabel(label));slider=QSlider(Qt.Orientation.Horizontal);slider.setRange(-100,100);slider.setValue(0);slider.setToolTip('向左减少，向右增加。松开后回中，下次从当前数量继续调整。');pv.addWidget(slider);pv.addWidget(QLabel('减少                         增加'));adjust.addWidget(panel);self.unified_sliders[key]=slider
+            panel=QWidget();pv=QVBoxLayout(panel);pv.addWidget(QLabel(label));slider=QSlider(Qt.Orientation.Horizontal);slider.setRange(-100,100);slider.setValue(0);slider.setToolTip('向左减少，向右增加。松开后回中，下次从当前数量继续调整。');pv.addWidget(slider)
+            ends=QHBoxLayout()
+            ends.addWidget(QLabel('减少'))
+            ends.addStretch()
+            ends.addWidget(QLabel('增加'))
+            pv.addLayout(ends)
+            adjust.addWidget(panel)
+            self.unified_sliders[key]=slider
             slider.sliderPressed.connect(lambda key=key:self.begin_adjustment(key))
             slider.valueChanged.connect(lambda value,key=key:self.apply_adjustment(key,value))
             slider.sliderReleased.connect(lambda key=key:self.end_adjustment(key))
@@ -233,7 +268,38 @@ class MainWindow(QMainWindow):
         self.pass_score=QDoubleSpinBox();self.pass_score.setRange(0,100000000);self.pass_score.setValue(60);self.time_limit=QSpinBox();self.time_limit.setRange(1,1440);self.time_limit.setValue(30)
         if exam:
             line=QHBoxLayout();line.addWidget(QLabel('及格线'));line.addWidget(self.pass_score);line.addWidget(QLabel('时限（分钟）'));line.addWidget(self.time_limit);layout.addLayout(line)
-        self.auto=QCheckBox('判断 / 单选自动下一题（需要阅读解析时可关闭）');layout.addWidget(self.auto);self.auto.setVisible(not exam)
+        practice=QWidget()
+        line=QHBoxLayout(practice)
+        line.setContentsMargins(0,0,0,0)
+        self.auto=QCheckBox(AUTO_SUBMIT_TEXT)
+        line.addWidget(self.auto)
+        line.addStretch()
+        line.addWidget(QLabel('提交后'))
+        self.auto_delay=QSpinBox()
+        self.auto_delay.setObjectName('autoNextDelay')
+        self.auto_delay.setRange(1,60)
+        self.auto_delay.setFixedWidth(118)
+        self.auto_delay.setValue(DEFAULT_DELAY)
+        self.auto_delay.setSuffix(' 秒')
+        self.auto_delay.setAccessibleName('自动进入下一题的等待秒数')
+        line.addWidget(self.auto_delay)
+        line.addWidget(QLabel('自动进入下一题'))
+        line.addStretch()
+        hint=QLabel('可设 1 至 60 秒')
+        hint.setObjectName('muted')
+        line.addWidget(hint)
+        layout.addWidget(practice)
+        practice.setVisible(not exam)
+        choices=QWidget()
+        preferences=QHBoxLayout(choices)
+        preferences.setContentsMargins(0,0,0,0)
+        self.prefer_less_practiced=QCheckBox('优先选择未做过、做得少的题目')
+        self.shuffle_single=QCheckBox('每次练习打乱单选题选项')
+        self.shuffle_single.setChecked(True)
+        preferences.addWidget(self.prefer_less_practiced,1)
+        preferences.addWidget(self.shuffle_single,1)
+        layout.addWidget(choices)
+        choices.setVisible(not exam)
         self.config_summary=QLabel();self.config_summary.setWordWrap(True);layout.addWidget(self.config_summary);self.start_button=self.button('开始考试' if exam else '开始练习',self.start_session,True);layout.addWidget(self.start_button);self.body_layout.addStretch()
         self.practice_mode.currentIndexChanged.connect(self.update_config)
         self.pass_score.valueChanged.connect(self.update_config);self.restore_configuration();self.update_config()
@@ -246,6 +312,9 @@ class MainWindow(QMainWindow):
             self.score_boxes[key].setValue(config.get('scores',{}).get(key,self.score_boxes[key].value()))
         if config.get('pass_score') is not None:self.pass_score.setValue(config['pass_score'])
         self.time_limit.setValue(max(1,int(config.get('limit_seconds',1800)/60)));self.auto.setChecked(config.get('auto_next',False))
+        self.auto_delay.setValue(config.get('auto_next_seconds',DEFAULT_DELAY))
+        self.prefer_less_practiced.setChecked(config.get('prefer_less_practiced',False))
+        self.shuffle_single.setChecked(config.get('shuffle_single',True))
     def begin_adjustment(self,key):
         self.adjust_baseline[key]={k:self.count_boxes[k].value() for k in TYPES}
     def end_adjustment(self,key):
@@ -273,7 +342,9 @@ class MainWindow(QMainWindow):
     def config_values(self):
         sequential=self.nav.currentRow()==1 and self.practice_mode.currentIndex()==1
         counts={k:self.count_boxes[k].value() for k in TYPES}
-        config={'sampling':'sliders','counts':counts,'scores':{k:self.score_boxes[k].value() for k in TYPES},'pass_score':self.pass_score.value(),'limit_seconds':self.time_limit.value()*60,'auto_next':self.auto.isChecked()}
+        config={'sampling':'sliders','counts':counts,'scores':{k:self.score_boxes[k].value() for k in TYPES},'pass_score':self.pass_score.value(),'limit_seconds':self.time_limit.value()*60,
+                'auto_next':self.auto.isChecked(),'auto_next_seconds':self.auto_delay.value(),
+                'prefer_less_practiced':self.prefer_less_practiced.isChecked(),'shuffle_single':self.shuffle_single.isChecked()}
         if not sum(counts.values()):raise ValueError('请至少选择一道题')
         return config,counts,sequential
     def update_config(self,*_):
@@ -289,19 +360,48 @@ class MainWindow(QMainWindow):
         self.sid=sid;self.position=0;self.nav.setEnabled(False);self.bank_combo.setEnabled(False)
         self.exam_started_mono=time.monotonic();self.exam_remaining=None
         s=self.store.session(sid)
-        self.auto_state=json.loads(s['config_json']).get('auto_next',False)
+        config=json.loads(s['config_json'])
+        self.auto_state=config.get('auto_next',False)
+        self.auto_seconds=config.get('auto_next_seconds',DEFAULT_DELAY)
+        self.favorites=self.store.favorite_ids(s['bank_id'])
+        self.stem_splitter=None
         if s['deadline_at']:
             self.exam_remaining=max(0,(datetime.fromisoformat(s['deadline_at'])-self.store.clock()).total_seconds())
         self.show_question()
     def show_question(self):
-        self.pending_next=None;self.loading=True;self.clear();s=self.store.session(self.sid);self.current_items=self.store.items(self.sid);item=self.current_items[self.position];q=item['question'];self.revealed=bool(item['answered_at'])
-        self.body_layout.addWidget(heading(f"第 {self.position+1} / {len(self.current_items)} 题 · {TYPE_NAMES[q['type']]}"))
-        top=QWidget();tl=QHBoxLayout(top);tl.setContentsMargins(0,0,0,0);self.clock_label=QLabel();tl.addWidget(self.clock_label);self.flag=QCheckBox('标记可疑');self.flag.setChecked(bool(item['flagged']));self.flag.setVisible(s['mode']=='exam');tl.addWidget(self.flag);self.auto_next=QCheckBox('自动下一题');self.auto_next.setChecked(self.auto_state);self.auto_next.setVisible(s['mode']!='exam');tl.addWidget(self.auto_next);tl.addStretch();self.body_layout.addWidget(top)
+        self.next_timer.stop()
+        sizes=self.stem_splitter.sizes() if self.stem_splitter else [380,620]
+        self.loading=True;self.clear();s=self.store.session(self.sid);self.current_items=self.store.items(self.sid);item=self.current_items[self.position];q=item['question'];self.revealed=bool(item['answered_at'])
+        top=QWidget()
+        tl=QHBoxLayout(top)
+        tl.setContentsMargins(0,0,0,0)
+        tl.addWidget(heading(f"第 {self.position+1} / {len(self.current_items)} 题 · {TYPE_NAMES[q['type']]}"))
+        tl.addStretch()
+        self.clock_label=QLabel()
+        tl.addWidget(self.clock_label)
+        tl.addStretch()
+        self.favorite_button=self.button('收藏',self.toggle_favorite)
+        self.favorite_button.setText('★ 已收藏' if item['question_id'] in self.favorites else '☆ 收藏')
+        tl.addWidget(self.favorite_button)
+        self.flag=QCheckBox('存疑')
+        self.flag.setChecked(bool(item['flagged']))
+        self.flag.setVisible(s['mode']=='exam')
+        tl.addWidget(self.flag)
+        self.auto_next=QCheckBox(AUTO_SUBMIT_TEXT)
+        self.auto_next.setChecked(self.auto_state)
+        self.auto_next.setVisible(s['mode']!='exam')
+        tl.addWidget(self.auto_next)
+        self.body_layout.addWidget(top)
+        self.stem_splitter=QSplitter(Qt.Orientation.Vertical)
+        self.stem_splitter.setObjectName('stemSplitter')
+        self.stem_splitter.setChildrenCollapsible(False)
+        self.stem_splitter.setHandleWidth(12)
         stem=browser(q['stem'])
         stem.setObjectName('questionStem')
-        stem.setMaximumHeight(150)
-        self.body_layout.addWidget(stem)
+        stem.setMinimumHeight(100)
+        self.stem_splitter.addWidget(stem)
         split=QSplitter()
+        split.setMinimumHeight(240)
         options=QScrollArea()
         options.setObjectName('options')
         options.setWidgetResizable(True)
@@ -350,25 +450,52 @@ class MainWindow(QMainWindow):
         rl.addWidget(self.enlarge_button)
         split.addWidget(right)
         split.setSizes([500,500])
-        self.body_layout.addWidget(split,1)
+        self.stem_splitter.addWidget(split)
+        self.stem_splitter.setSizes(sizes)
+        handle=self.stem_splitter.handle(1)
+        handle.setToolTip('上下拖动调整题干高度')
+        grip=QLabel(handle)
+        grip.setObjectName('stemGrip')
+        grip.setFixedSize(100,4)
+        grip.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        QHBoxLayout(handle).addWidget(grip,0,Qt.AlignmentFlag.AlignCenter)
+        handle.layout().setContentsMargins(0,0,0,0)
+        self.body_layout.addWidget(self.stem_splitter,1)
         self.update_feedback(item,s['mode']=='exam')
-        self.auto_next.toggled.connect(lambda value:setattr(self,'auto_state',value))
+        if s['mode']!='exam':
+            self.auto_next.toggled.connect(self.auto_changed)
         self.flag.toggled.connect(self.guarded(lambda:self.save_current(commit=s['mode']=='exam' or self.revealed)))
-        card=QComboBox();self.answer_card=card;card.setMinimumWidth(330)
+        card=QComboBox();self.answer_card=card;card.setMinimumWidth(210)
+        card.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         previous_kind=None
         for i,x in enumerate(self.current_items):
             if previous_kind!=x['question']['type']:
                 card.addItem('── '+TYPE_NAMES[x['question']['type']]+' ──',None)
                 card.model().item(card.count()-1).setEnabled(False)
                 previous_kind=x['question']['type']
-            card.addItem(f"{TYPE_NAMES[x['question']['type']]} / {i+1} · {'已答' if x['answered_at'] else '未答'}{' · 可疑' if x['flagged'] else ''}",i)
+            card.addItem(f"{TYPE_NAMES[x['question']['type']]} / {i+1} · {answer_status(x)}",i)
         card.setCurrentIndex(card.findData(self.position));card.activated.connect(self.guarded(lambda:self.goto(card.currentData())))
-        line=QWidget();bl=QHBoxLayout(line);bl.setContentsMargins(0,0,0,0);prev=self.button('上一题',lambda:self.goto(self.position-1));prev.setEnabled(self.position>0);bl.addWidget(prev);bl.addWidget(card)
+        line=QWidget();bl=QHBoxLayout(line);bl.setContentsMargins(0,0,0,0);prev=self.button('上一题',lambda:self.goto(self.position-1));prev.setEnabled(self.position>0);bl.addWidget(prev);bl.addWidget(card,1)
         self.submit_answer_button=self.button(('保存本题' if self.position+1==len(self.current_items) else '保存并下一题') if s['mode']=='exam' else '提交答案',self.submit_answer,True);bl.addWidget(self.submit_answer_button)
         if s['mode']!='exam':
             next_button=self.button('下一题' if self.position+1<len(self.current_items) else '最后一题',lambda:self.goto(self.position+1));next_button.setEnabled(self.position+1<len(self.current_items));bl.addWidget(next_button)
         bl.addWidget(self.button('交卷' if s['mode']=='exam' else '结束练习',self.finish_session));self.body_layout.addWidget(line)
         self.marked_at=time.monotonic();self.loading=False;self.update_clock()
+    def toggle_favorite(self):
+        question_id=self.current_items[self.position]['question_id']
+        self.change_favorite(self.favorites,question_id)
+        self.favorite_button.setText('★ 已收藏' if question_id in self.favorites else '☆ 收藏')
+    def change_favorite(self,favorites,question_id):
+        enabled=question_id not in favorites
+        self.store.set_favorite(self.bank,question_id,enabled)
+        if enabled:favorites.add(question_id)
+        else:favorites.discard(question_id)
+    def auto_changed(self,value):
+        self.auto_state=value
+        if not self.revealed:
+            self.update_feedback(self.current_items[self.position],exam=False,editing=bool(self.selected()))
+    def auto_submit_enabled(self):
+        return self.auto_state and self.current_items[self.position]['question']['type']!='multiple'
     def update_feedback(self,item,exam,editing=False):
         q=item['question']
         reveal=not exam and not editing and 'answer' in q and item['answered_at']
@@ -384,6 +511,8 @@ class MainWindow(QMainWindow):
             self.feedback.setPlainText(details)
         elif exam:
             self.feedback.setPlainText('考试交卷后显示答案与解析。')
+        elif self.auto_submit_enabled():
+            self.feedback.setPlainText('点击选项即提交答案，在此查看解析。')
         else:
             self.feedback.setPlainText('选择已保存。点击“提交答案”查看解析。' if editing else '选择答案后点击“提交答案”，在此查看解析。')
         for button in self.option_buttons:
@@ -412,11 +541,11 @@ class MainWindow(QMainWindow):
         elapsed=int(time.monotonic()-self.marked_at);self.marked_at+=elapsed
         self.store.answer(self.sid,self.position+1,self.selected(),self.flag.isChecked(),elapsed,commit=commit)
         for i,item in enumerate(self.store.items(self.sid)):
-            self.answer_card.setItemText(self.answer_card.findData(i),f"{TYPE_NAMES[item['question']['type']]} / {i+1} · {'已答' if item['answered_at'] else '未答'}{' · 可疑' if item['flagged'] else ''}")
+            self.answer_card.setItemText(self.answer_card.findData(i),f"{TYPE_NAMES[item['question']['type']]} / {i+1} · {answer_status(item)}")
     def selection_changed(self):
         if self.loading:return
         session=self.store.session(self.sid)
-        auto=session['mode']!='exam' and self.auto_next.isChecked() and self.current_items[self.position]['question']['type']!='multiple'
+        auto=session['mode']!='exam' and self.auto_submit_enabled()
         self.save_current(commit=session['mode']=='exam' or auto);self.revealed=auto
         if auto:
             self.show_question();self.schedule_next()
@@ -431,13 +560,18 @@ class MainWindow(QMainWindow):
         if session['mode']!='exam':self.schedule_next()
     def schedule_next(self):
         if self.position+1>=len(self.current_items):return
-        token=(self.sid,self.position,time.monotonic());self.pending_next=token
-        self.submit_answer_button.setText('3 秒后进入下一题');self.submit_answer_button.setEnabled(False)
+        self.next_deadline=time.monotonic()+self.auto_seconds
+        self.submit_answer_button.setEnabled(False)
         for button in self.option_buttons:button.setEnabled(False)
-        def advance():
-            if self.pending_next==token and self.sid==token[0] and self.position==token[1]:
-                self.goto(self.position+1)
-        QTimer.singleShot(3000,advance)
+        self.update_countdown()
+    def update_countdown(self):
+        remaining=self.next_deadline-time.monotonic()
+        if remaining<=0:
+            self.goto(self.position+1)
+            return
+        seconds=math.ceil(remaining)
+        self.submit_answer_button.setText(f'{seconds} 秒后进入下一题')
+        self.next_timer.start(math.ceil((remaining-seconds+1)*1000))
     def goto(self,index):
         if 0<=index<len(self.current_items):
             self.save_current(commit=self.store.session(self.sid)['mode']=='exam' or self.revealed);self.position=index;self.show_question()
@@ -461,13 +595,35 @@ class MainWindow(QMainWindow):
             self.update_clock()
         except Exception as exc:self.error(exc)
     def finish_session(self):
-        self.save_current(commit=self.store.session(self.sid)['mode']=='exam' or self.revealed)
-        items=self.store.items(self.sid);empty=sum(not x['answered_at'] for x in items)
         sid=self.sid
-        if QMessageBox.question(self,'确认结束',f'还有 {empty} 道未提交答案，确定结束本次会话？')==QMessageBox.StandardButton.Yes and self.sid==sid:
-            self.store.submit(sid);self.complete_session()
+        exam=self.store.session(sid)['mode']=='exam'
+        if exam:
+            self.tick()
+            if self.sid!=sid:return
+        self.save_current(commit=exam or self.revealed)
+        items=self.store.items(sid)
+        if exam:
+            dialog=SubmissionDialog(self,items)
+            self.submission_dialog=dialog
+            confirmed=dialog.exec()==QDialog.DialogCode.Accepted
+            self.submission_dialog=None
+            jump_to=dialog.jump_to
+            dialog.deleteLater()
+            self.tick()
+            if self.sid!=sid:return
+            if jump_to is not None:
+                self.goto(jump_to)
+                return
+        else:
+            empty=sum(not x['answered_at'] for x in items)
+            confirmed=QMessageBox.question(self,'确认结束',f'还有 {empty} 道未提交答案，确定结束本次会话？')==QMessageBox.StandardButton.Yes
+        if confirmed and self.sid==sid:
+            self.store.submit(sid)
+            self.complete_session()
     def complete_session(self):
-        sid=self.sid;s=self.store.session(sid);self.sid=None;self.pending_next=None;self.nav.setEnabled(True);self.bank_combo.setEnabled(True);self.nav.blockSignals(True);self.nav.setCurrentRow(3);self.nav.blockSignals(False);self.clear()
+        if self.submission_dialog is not None:self.submission_dialog.reject()
+        self.next_timer.stop()
+        sid=self.sid;s=self.store.session(sid);self.sid=None;self.nav.setEnabled(True);self.bank_combo.setEnabled(True);self.nav.blockSignals(True);self.nav.setCurrentRow(3);self.nav.blockSignals(False);self.clear()
         title='练习已结束'
         if s['mode']=='exam':title=f"考试结束：{s['earned_score']:g} / {s['total_score']:g} 分，{'已通过' if s['earned_score']>=s['pass_score'] else '未通过'}"
         self.body_layout.addWidget(heading(title));self.body_layout.addWidget(self.button('查看本次回顾',lambda:self.review(sid),True));self.body_layout.addWidget(self.button('返回浏览',self.browse_page));self.body_layout.addStretch()
@@ -479,12 +635,32 @@ class MainWindow(QMainWindow):
         questions=self.store.questions(self.bank);wrong_ids=self.store.statistics(self.bank)['wrong_ids'];cat1.addItem('全部一层分类','');cat2.addItem('全部二层分类','');kind.addItem('全部题型','')
         for k in sorted({q['category1'] for q in questions}):cat1.addItem(k or '未分类',k)
         for k in TYPES:kind.addItem(TYPE_NAMES[k],k)
-        for w in (cat1,cat2,kind,search,wrong):filters.addWidget(w)
+        favorites=self.store.favorite_ids(self.bank)
+        only_favorites=QCheckBox('仅收藏')
+        for w in (cat1,cat2,kind):
+            w.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            w.setMinimumContentsLength(8)
+            filters.addWidget(w,1)
+        actions=QHBoxLayout()
+        actions.addWidget(search,1)
+        actions.addWidget(wrong)
+        actions.addWidget(only_favorites)
+        def toggle_favorite():
+            item=listing.currentItem()
+            if item:
+                self.change_favorite(favorites,item.data(Qt.ItemDataRole.UserRole)['id'])
+                refresh()
+        favorite=self.button('收藏',toggle_favorite)
+        actions.addWidget(favorite)
+        bv.addLayout(actions)
         bv.addLayout(filters);split=QSplitter();listing=QListWidget();detail=browser();history_panel=browser();history_panel.setObjectName('questionHistory');right=QSplitter(Qt.Orientation.Vertical);right.addWidget(detail);right.addWidget(history_panel);right.setSizes([550,220]);split.addWidget(listing);split.addWidget(right);split.setSizes([300,700]);bv.addWidget(split,1)
         def show_item():
             item=listing.currentItem()
+            favorite.setEnabled(bool(item))
+            favorite.setText('收藏')
             if item:
                 q=item.data(Qt.ItemDataRole.UserRole);detail.setPlainText(q['stem']+'\n\n'+'\n'.join(o['label']+'. '+o['text'] for o in q['options'])+'\n\n'+explain(q))
+                if q['id'] in favorites:favorite.setText('取消收藏')
                 history=self.store.question_history(self.bank,q['id'])
                 lines=['做题记录',f"已做 {history['attempts']} 次    错误 {history['wrong']} 次    最近连续答对 {history['correct_streak']} 次",'仅统计已结束会话中的已作答题目，未答不计入；每次会话每题计一次。','']
                 if not history['recent']:lines.append('暂无做题记录。完成练习或考试后会显示在这里。')
@@ -493,10 +669,14 @@ class MainWindow(QMainWindow):
                     for record in history['recent']:
                         when=datetime.fromisoformat(record['submitted_at']).astimezone().strftime('%Y-%m-%d %H:%M')
                         mode={'exam':'模拟考试','random':'抽题练习','sequential':'顺序练习'}[record['mode']]
-                        lines.append(f"{when}  {mode}  {'正确' if record['is_correct'] else '错误'}"+('  ★ 可疑' if record['flagged'] else ''))
+                        lines.append(f"{when}  {mode}  {'正确' if record['is_correct'] else '错误'}"+('  ★ 已做，存疑' if record['flagged'] else ''))
                 history_panel.setPlainText('\n'.join(lines))
             else:detail.setPlainText('暂无符合条件的题目');history_panel.clear()
         def refresh(*_):
+            previous=listing.currentItem()
+            selected_id=previous.data(Qt.ItemDataRole.UserRole)['id'] if previous else None
+            row=0
+            listing.blockSignals(True)
             listing.clear()
             for q in questions:
                 if cat1.currentData() and q['category1']!=cat1.currentData():continue
@@ -504,12 +684,18 @@ class MainWindow(QMainWindow):
                 if kind.currentData() and q['type']!=kind.currentData():continue
                 if search.text().casefold() not in q['stem'].casefold():continue
                 if wrong.isChecked() and q['id'] not in wrong_ids:continue
-                listing.addItem(q['stem']);listing.item(listing.count()-1).setData(Qt.ItemDataRole.UserRole,q)
-            listing.setCurrentRow(0);show_item()
+                if only_favorites.isChecked() and q['id'] not in favorites:continue
+                if q['id']==selected_id:row=listing.count()
+                listing.addItem(('★  ' if q['id'] in favorites else '')+q['stem'])
+                listing.item(listing.count()-1).setData(Qt.ItemDataRole.UserRole,q)
+            listing.setCurrentRow(row)
+            listing.blockSignals(False)
+            show_item()
         def subcategories(*_):
             cat2.blockSignals(True);cat2.clear();cat2.addItem('全部二层分类','')
             for k in sorted({q['category2'] for q in questions if not cat1.currentData() or q['category1']==cat1.currentData()}):cat2.addItem(k or '未分类',k)
             cat2.blockSignals(False);refresh()
+        only_favorites.toggled.connect(refresh)
         cat1.currentIndexChanged.connect(subcategories);cat2.currentIndexChanged.connect(refresh);kind.currentIndexChanged.connect(refresh);search.textChanged.connect(refresh);wrong.toggled.connect(refresh);listing.currentRowChanged.connect(show_item);subcategories();tabs.addTab(browse,'题库浏览')
         for mode,label in [('exam','考试回顾'),('practice','练习回顾')]:
             page=QWidget();pv=QVBoxLayout(page);history=[s for s in self.store.history(self.bank) if (s['mode']=='exam')==(mode=='exam')]
@@ -517,7 +703,7 @@ class MainWindow(QMainWindow):
             for s in history:
                 items=self.store.items(s['id']);wrong_count=sum(bool(x['answered_at']) and not x['is_correct'] for x in items);empty=sum(not x['answered_at'] for x in items);flags=sum(bool(x['flagged']) for x in items)
                 rows.append([datetime.fromisoformat(s['started_at']).astimezone().strftime('%m-%d %H:%M'),f"{s['earned_score']:g}/{s['total_score']:g}" if mode=='exam' else '练习',f"{s['elapsed_seconds']//60}:{s['elapsed_seconds']%60:02}",f'{wrong_count} / {empty} / {flags}'])
-            t=table(['开始时间','得分','耗时','错题 / 未答 / 可疑'],rows);pv.addWidget(t)
+            t=table(['开始时间','得分','耗时','错题 / 未做 / 存疑'],rows);pv.addWidget(t)
             def open_selected(t=t,history=history):
                 if t.currentRow()<0:raise ValueError('请先选择一条记录')
                 self.review(history[t.currentRow()]['id'])
@@ -530,14 +716,21 @@ class MainWindow(QMainWindow):
         if s['status']!='submitted':raise ValueError('交卷后才能查看回顾')
         if s['bank_id']!=self.bank:raise ValueError('回顾记录不属于当前题库')
         self.clear();self.body_layout.addWidget(heading('本次考试回顾' if s['mode']=='exam' else '本次练习回顾'));self.body_layout.addWidget(self.button('返回浏览与记录',self.browse_page))
-        filter_box=QComboBox();filter_box.addItems(['全部题目','错题','未答','可疑']);self.body_layout.addWidget(filter_box)
-        split=QSplitter();listing=QListWidget();question=browser();feedback=browser();split.addWidget(listing);split.addWidget(question);split.addWidget(feedback);split.setSizes([200,430,470]);self.body_layout.addWidget(split,1);items=self.store.items(sid)
+        filter_box=QComboBox();filter_box.addItems(['全部题目','错题','未做','存疑']);self.body_layout.addWidget(filter_box)
+        split=QSplitter();listing=QListWidget();question=browser();feedback=browser()
+        split.addWidget(listing);split.addWidget(question);split.addWidget(feedback)
+        split.setStretchFactor(1,1)
+        split.setStretchFactor(2,1)
+        split.setSizes([224,430,470])
+        self.body_layout.addWidget(split,1)
+        items=self.store.items(sid)
         def show():
             item=listing.currentItem()
             if not item:question.setPlainText('暂无符合此筛选条件的题目');feedback.clear();return
             x=item.data(Qt.ItemDataRole.UserRole)
             if not x:return
-            q=x['question'];question.setPlainText(q['stem']+'\n\n'+'\n'.join(('☑ ' if o['id'] in x['selected'] else '□ ')+o['label']+'. '+o['text'] for o in q['options']));feedback.setPlainText(('★ 考试时标记可疑\n\n' if x['flagged'] else '')+explain(q,x['selected'],x['is_correct']))
+            q=x['question'];question.setPlainText(q['stem']+'\n\n'+'\n'.join(('☑ ' if o['id'] in x['selected'] else '□ ')+o['label']+'. '+o['text'] for o in q['options']))
+            feedback.setPlainText(('★ '+answer_status(x)+'\n\n' if x['flagged'] else '')+explain(q,x['selected'],x['is_correct']))
         def refresh(*_):
             listing.clear()
             previous_kind=None
@@ -550,8 +743,9 @@ class MainWindow(QMainWindow):
                     listing.addItem('── '+TYPE_NAMES[x['question']['type']]+' ──')
                     listing.item(listing.count()-1).setFlags(Qt.ItemFlag.NoItemFlags)
                     previous_kind=x['question']['type']
-                state='未答' if not x['answered_at'] else '正确' if x['is_correct'] else '错误'
-                listing.addItem(f"{x['position']} · {state}"+(' ★' if x['flagged'] else ''));listing.item(listing.count()-1).setData(Qt.ItemDataRole.UserRole,x)
+                state=answer_status(x)
+                if x['answered_at']:state+=' · '+('正确' if x['is_correct'] else '错误')
+                listing.addItem(f"{x['position']} · {state}");listing.item(listing.count()-1).setData(Qt.ItemDataRole.UserRole,x)
             listing.setCurrentRow(1 if listing.count()>1 else -1);show()
         listing.currentRowChanged.connect(show);filter_box.currentIndexChanged.connect(refresh);refresh();self.body_layout.addWidget(self.button('放大阅读解析',lambda:self.enlarge(feedback.toPlainText()) if feedback.toPlainText() else self.statusBar().showMessage('当前没有可阅读的解析，请选择一道题。',5000)))
     def stats_page(self):
@@ -598,6 +792,6 @@ class MainWindow(QMainWindow):
             try:
                 if not self.store.expired(self.store.session(self.sid)):self.save_current(commit=self.store.session(self.sid)['mode']=='exam' or self.revealed)
             except Exception as exc:self.error(exc);event.ignore();return
-        self.pending_next=None;self.timer.stop()
+        self.next_timer.stop();self.timer.stop()
         if self._owns_theme:self.theme.shutdown()
         event.accept()

@@ -345,6 +345,80 @@ def test_fewer_completed_attempts_per_type(populated,mode):
     assert [i['question_id'] for i in store.items(sid)]==[g[0] for g in groups]
 
 
+def test_attempt_summary_and_wrong_priority_by_type(populated, monkeypatch):
+    store, bank = populated
+    kinds = ('boolean', 'single', 'multiple')
+    groups = [[q['id'] for q in store.questions(bank) if q['type'] == k] for k in kinds]
+    outcomes = {qid: index for group in groups for index, qid in enumerate(group)}
+    settings = config(counts=dict.fromkeys(kinds, 4), shuffle_single=False)
+    # Equal submission timestamps deliberately exercise the session-id tie breaker.
+    for mode in ('sequential', 'exam', 'random'):
+        sid = store.start(bank, mode, settings)
+        for item in store.items(sid, public=False):
+            index = outcomes[item['question_id']]
+            q = item['question']
+            if (index == 0 and mode != 'random') or (index == 1 and mode == 'exam'):
+                store.answer(sid, item['position'], [next(o['id'] for o in q['options'] if o['id'] not in q['answer'])])
+            elif index == 0 or (index == 2 and mode == 'sequential'):
+                store.answer(sid, item['position'], q['answer'])
+            elif index == 3 and mode != 'exam':
+                store.answer(sid, item['position'], q['answer'], commit=False)
+        store.submit(sid)
+    stats = store.attempt_summary(bank)
+    assert len(stats) == 9
+    for a, b, c, d in groups:
+        assert stats[a] == dict(question_id=a, attempts=3, wrong=2, last_correct=1)
+        assert stats[b] == dict(question_id=b, attempts=1, wrong=1, last_correct=0)
+        assert stats[c] == dict(question_id=c, attempts=1, wrong=0, last_correct=1)
+        assert d not in stats
+    other = store.create_bank('另一题库')
+    store.import_questions(other, [make_question()], 'seed')
+    active = store.start(other, 'sequential', config())
+    store.answer(active, 1, ['o2'])
+    assert store.attempt_summary(other) == {}
+    store.submit(active)
+    assert len(store.attempt_summary(other)) == 1 and store.attempt_summary(bank) == stats
+
+    shuffles = []
+    def reverse_pool(self, pool):
+        shuffles.append(len(pool))
+        pool.reverse()
+    monkeypatch.setattr('babel.store.random.SystemRandom.shuffle', reverse_pool)
+    for count in range(1, 5):
+        sid = store.start(bank, 'random', config(counts=dict.fromkeys(kinds, count), draw_strategy='wrong', shuffle_single=False))
+        ids = [item['question_id'] for item in store.items(sid)]
+        expected = [qid for a,b,c,d in groups for qid in [b,a,d,c][:count]]
+        assert ids == expected and len(ids) == len(set(ids))
+        store.submit(sid)
+    assert shuffles == [4] * 12
+    assert store.attempt_summary(bank) == stats
+    sid = store.start(bank, 'sequential', dict(settings, sampling='sliders', draw_strategy='wrong'))
+    assert [i['question_id'] for i in store.items(sid)] == [qid for g in groups for qid in g]
+    store.submit(sid)
+    monkeypatch.setattr('babel.store.random.SystemRandom.sample', lambda self, pool, n: pool[:n])
+    for mode in ('exam', 'random'):
+        sid = store.start(bank, mode, dict(settings, draw_strategy='wrong' if mode=='exam' else 'random', prefer_less_practiced=True))
+        assert [i['question_id'] for i in store.items(sid)] == [qid for g in groups for qid in g]
+        store.submit(sid)
+
+
+@pytest.mark.parametrize('legacy, expected', [(True, 'less'), (False, 'random')])
+def test_draw_preferences_by_bank_and_mode(populated, clock, legacy, expected):
+    store, bank = populated
+    other = store.create_bank('另一题库')
+    store.import_questions(other, [make_question()], 'seed')
+    store.submit(store.start(bank, 'random', config(prefer_less_practiced=legacy)))
+    assert store.last_configuration(bank)['draw_strategy'] == expected
+    store.submit(store.start(other, 'random', config(counts={'single':1}, draw_strategy='less')))
+    store.submit(store.start(bank, 'random', config(draw_strategy='wrong')))
+    store.submit(store.start(bank, 'sequential', config(prefer_less_practiced=True)))
+    store.submit(store.start(bank, 'exam', config(counts={'single':2}, pass_score=4)))
+    restored = Store(store.path, clock).last_configuration(bank)
+    assert restored['draw_strategy'] == 'wrong' and restored['prefer_less_practiced']
+    assert restored['counts']['single'] == 2
+    assert store.last_configuration(other)['draw_strategy'] == 'less'
+
+
 def test_single_label_shuffle_stable_and_scored_by_id(store,bank,clock):
     question=parse_question(['分类','','single','选择颜色','1. 蓝色\n2. 绿色','1','应选 1。'])
     store.import_questions(bank,[question],'seed')

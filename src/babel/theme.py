@@ -24,6 +24,7 @@ def stylesheet(theme):
  QWidget#configCard {{background:{c['surface']};border-radius:14px;}}
  QLineEdit,QSpinBox,QDoubleSpinBox,QComboBox,QTextEdit,QPlainTextEdit,QTextBrowser {{background:{c['surface']};color:{c['text']};border:1px solid {c['border']};border-radius:9px;padding:7px;selection-background-color:{c['selected']};selection-color:{c['selected_text']};}}
  QLineEdit,QSpinBox,QDoubleSpinBox,QComboBox {{min-height:26px;}}
+ QWidget#configCard QSpinBox, QWidget#configCard QDoubleSpinBox {{padding:4px 7px;}}
  QLineEdit:focus,QSpinBox:focus,QDoubleSpinBox:focus,QComboBox:focus,QTextBrowser:focus {{border:1px solid {c['accent']};}}
  QLineEdit:hover,QSpinBox:hover,QDoubleSpinBox:hover,QComboBox:hover {{border-color:{c['accent']};}}
  QComboBox::drop-down {{border:none;width:26px;background:transparent;}}
@@ -42,6 +43,8 @@ def stylesheet(theme):
  QPushButton#primary {{background:{c['accent']};color:{c['window']};border:1px solid {c['accent']};}}
  QPushButton#primary:hover {{background:{c['accent_hover']};}}
  QPushButton#primary:pressed {{background:{c['selected']};color:{c['selected_text']};}}
+ QPushButton#drawStrategy {{padding:7px 5px;font-size:18px;}}
+ QPushButton#drawStrategy:checked {{background:{c['accent']};color:{c['window']};border-color:{c['accent']};font-weight:bold;}}
  QWidget:disabled {{color:{c['disabled_text']};}}
  QPushButton:disabled,QPushButton#primary:disabled,QLineEdit:disabled,QSpinBox:disabled,QDoubleSpinBox:disabled,QComboBox:disabled {{background:{c['disabled']};color:{c['disabled_text']};border:1px solid {c['border']};}}
  QAbstractItemView {{background:{c['surface']};alternate-background-color:{c['alternate']};color:{c['text']};border:1px solid {c['border']};selection-background-color:{c['selected']};selection-color:{c['selected_text']};outline:0;}}
@@ -64,6 +67,14 @@ def stylesheet(theme):
  QHeaderView {{background:{c['alternate']};color:{c['text']};border:0;}}
  QHeaderView::section,QTableCornerButton::section {{background:{c['alternate']};color:{c['text']};border:0;padding:8px;}}
  QTableWidget {{gridline-color:{c['border']};}}
+ QWidget#questionBrowse QTableWidget, QWidget#questionBrowse QHeaderView,
+ QWidget#questionBrowse QTextBrowser, QWidget#questionBrowse QPushButton,
+ QWidget#questionBrowse QComboBox, QWidget#questionBrowse QLineEdit,
+ QWidget#questionBrowse QCheckBox {{font-size:18px;}}
+ QWidget#questionBrowse QHeaderView::section {{padding:7px 4px;border-right:1px solid {c['border']};border-bottom:1px solid {c['border']};font-weight:bold;}}
+ QWidget#questionBrowse QTextBrowser {{padding:12px;}}
+ QSplitter#browseSplit::handle {{background:{c['window']};}}
+ QSplitter#browseSplit::handle:hover {{background:{c['border']};}}
  QListWidget#nav {{background:{c['nav']};color:{c['nav_text']};border:0;padding:14px;font-size:17px;}}
  QListWidget#nav::item {{padding:15px 8px;border-radius:9px;background:transparent;color:{c['nav_text']};}}
  QListWidget#nav::item:selected {{background:{c['selected']};color:{c['selected_text']};}}

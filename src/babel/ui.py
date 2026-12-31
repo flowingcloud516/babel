@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBo
 from .domain import TYPES,TYPE_NAMES,HEADERS,allocate
 from .excel import read_excel,write_excel
 from .question_ui import QuestionEditor, SubmissionDialog, answer_status
+from .browse_ui import QuestionBrowser
 
 from .theme import ThemeManager
 
@@ -232,13 +233,30 @@ class MainWindow(QMainWindow):
             self.run_job(lambda:write_excel(path,questions,fields),lambda _:self.statusBar().showMessage('导出完成',5000))
     def config_page(self):
         self.start_button=None;exam=self.nav.currentRow()==2;self.body_layout.addWidget(heading('模拟考试配置' if exam else '练习配置'))
-        wrapper=QWidget();wrapper.setObjectName('configCard');layout=QVBoxLayout(wrapper);layout.setContentsMargins(18,12,18,14);layout.setSpacing(7);self.body_layout.addWidget(wrapper)
+        wrapper=QWidget();wrapper.setObjectName('configCard');layout=QVBoxLayout(wrapper);layout.setContentsMargins(18,10,18,10);layout.setSpacing(5);self.body_layout.addWidget(wrapper)
         self.practice_mode=QComboBox();self.practice_mode.addItems(['抽题练习','顺序练习'])
         if not exam:
             mode_line=QHBoxLayout()
             mode_line.addWidget(QLabel('练习方式'))
             mode_line.addWidget(self.practice_mode,1)
             layout.addLayout(mode_line)
+            self.strategy_bar=QWidget()
+            strategy_line=QHBoxLayout(self.strategy_bar)
+            strategy_line.setContentsMargins(0,0,0,0)
+            strategy_line.addWidget(QLabel('抽题策略'))
+            self.strategy_group=QButtonGroup(self.strategy_bar)
+            self.strategy_buttons={}
+            for key,label in [('random','全随机'),('less','优先未做或少做'),('wrong','优先做错过的题')]:
+                button=QPushButton(label)
+                button.setObjectName('drawStrategy')
+                button.setCheckable(True)
+                button.setProperty('strategy',key)
+                self.strategy_buttons[key]=button
+                self.strategy_group.addButton(button)
+                strategy_line.addWidget(button,1)
+            self.strategy_buttons['random'].setChecked(True)
+            self.strategy_group.buttonToggled.connect(self.update_config)
+            layout.addWidget(self.strategy_bar)
         self.mode_help=QLabel('拖动各题型滑条或输入数量，双向同步。下方统一调整以按下滑条时的数量为基准。');self.mode_help.setWordWrap(True);layout.addWidget(self.mode_help)
         grid=QGridLayout();layout.addLayout(grid);self.available=self.store.counts(self.bank);self.count_boxes={};self.count_sliders={};self.score_boxes={}
         for col,title in enumerate(['题型','可用题数','抽取数量','拖动调整数量','每题分值']):grid.addWidget(QLabel(title),0,col)
@@ -253,7 +271,7 @@ class MainWindow(QMainWindow):
         adjust=QHBoxLayout();layout.addLayout(adjust)
         self.unified_sliders={}
         for key,label in [('ratio','统一按当前比例调整'),('equal','统一按相同数量调整')]:
-            panel=QWidget();pv=QVBoxLayout(panel);pv.addWidget(QLabel(label));slider=QSlider(Qt.Orientation.Horizontal);slider.setRange(-100,100);slider.setValue(0);slider.setToolTip('向左减少，向右增加。松开后回中，下次从当前数量继续调整。');pv.addWidget(slider)
+            panel=QWidget();pv=QVBoxLayout(panel);pv.setContentsMargins(8,3,8,3);pv.setSpacing(3);pv.addWidget(QLabel(label));slider=QSlider(Qt.Orientation.Horizontal);slider.setRange(-100,100);slider.setValue(0);slider.setToolTip('向左减少，向右增加。松开后回中，下次从当前数量继续调整。');pv.addWidget(slider)
             ends=QHBoxLayout()
             ends.addWidget(QLabel('减少'))
             ends.addStretch()
@@ -313,6 +331,8 @@ class MainWindow(QMainWindow):
         if config.get('pass_score') is not None:self.pass_score.setValue(config['pass_score'])
         self.time_limit.setValue(max(1,int(config.get('limit_seconds',1800)/60)));self.auto.setChecked(config.get('auto_next',False))
         self.auto_delay.setValue(config.get('auto_next_seconds',DEFAULT_DELAY))
+        if self.nav.currentRow()==1:
+            self.strategy_buttons[config['draw_strategy']].setChecked(True)
         self.prefer_less_practiced.setChecked(config.get('prefer_less_practiced',False))
         self.shuffle_single.setChecked(config.get('shuffle_single',True))
     def begin_adjustment(self,key):
@@ -345,11 +365,26 @@ class MainWindow(QMainWindow):
         config={'sampling':'sliders','counts':counts,'scores':{k:self.score_boxes[k].value() for k in TYPES},'pass_score':self.pass_score.value(),'limit_seconds':self.time_limit.value()*60,
                 'auto_next':self.auto.isChecked(),'auto_next_seconds':self.auto_delay.value(),
                 'prefer_less_practiced':self.prefer_less_practiced.isChecked(),'shuffle_single':self.shuffle_single.isChecked()}
+        if self.nav.currentRow()==1 and not sequential:
+            config['draw_strategy']=self.strategy_group.checkedButton().property('strategy')
+            config['prefer_less_practiced']=config['draw_strategy']=='less'
         if not sum(counts.values()):raise ValueError('请至少选择一道题')
         return config,counts,sequential
     def update_config(self,*_):
         try:
             if not getattr(self,'start_button',None):return
+            if self.nav.currentRow()==1:
+                sequential=self.practice_mode.currentIndex()==1
+                self.strategy_bar.setVisible(not sequential)
+                self.prefer_less_practiced.setVisible(sequential)
+                if sequential:
+                    self.mode_help.setText('按题型依次练习，题量可用滑条或输入框调整。')
+                elif self.strategy_buttons['wrong'].isChecked():
+                    self.mode_help.setText('先抽上次答错的题，再抽曾经答错、上次答对的题。不足时从同题型随机补齐。')
+                elif self.strategy_buttons['less'].isChecked():
+                    self.mode_help.setText('按各题型的作答次数从少到多抽取，次数相同的题随机抽取。')
+                else:
+                    self.mode_help.setText('按各题型设置的数量随机抽取，同一题不会重复。')
             config,counts,sequential=self.config_values();total=sum(counts[k]*config['scores'][k] for k in TYPES)
             if self.nav.currentRow()==2 and (total<=0 or self.pass_score.value()>total):raise ValueError(f'总分 {total:g} 分，及格线不能超过总分且总分必须大于零')
             self.config_summary.setText(f'本次共 {sum(counts.values())} 道'+(f' / 总分 {total:g} 分' if self.nav.currentRow()==2 else '')+'：'+'、'.join(f'{TYPE_NAMES[k]} {counts[k]} 道' for k in TYPES));self.start_button.setEnabled(True)
@@ -631,72 +666,7 @@ class MainWindow(QMainWindow):
         d=QDialog(self);d.setWindowTitle('解析');d.resize(850,650);layout=QVBoxLayout(d);content=browser(text);content.setStyleSheet('font-size:18px; padding:16px;');layout.addWidget(content);layout.addWidget(self.button('关闭',d.accept));d.exec()
     def browse_page(self):
         self.clear();self.body_layout.addWidget(heading('浏览与回顾'));tabs=QTabWidget();self.body_layout.addWidget(tabs,1)
-        browse=QWidget();bv=QVBoxLayout(browse);filters=QHBoxLayout();cat1=QComboBox();cat2=QComboBox();kind=QComboBox();search=QLineEdit();search.setPlaceholderText('搜索题干');wrong=QCheckBox('仅错题')
-        questions=self.store.questions(self.bank);wrong_ids=self.store.statistics(self.bank)['wrong_ids'];cat1.addItem('全部一层分类','');cat2.addItem('全部二层分类','');kind.addItem('全部题型','')
-        for k in sorted({q['category1'] for q in questions}):cat1.addItem(k or '未分类',k)
-        for k in TYPES:kind.addItem(TYPE_NAMES[k],k)
-        favorites=self.store.favorite_ids(self.bank)
-        only_favorites=QCheckBox('仅收藏')
-        for w in (cat1,cat2,kind):
-            w.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-            w.setMinimumContentsLength(8)
-            filters.addWidget(w,1)
-        actions=QHBoxLayout()
-        actions.addWidget(search,1)
-        actions.addWidget(wrong)
-        actions.addWidget(only_favorites)
-        def toggle_favorite():
-            item=listing.currentItem()
-            if item:
-                self.change_favorite(favorites,item.data(Qt.ItemDataRole.UserRole)['id'])
-                refresh()
-        favorite=self.button('收藏',toggle_favorite)
-        actions.addWidget(favorite)
-        bv.addLayout(actions)
-        bv.addLayout(filters);split=QSplitter();listing=QListWidget();detail=browser();history_panel=browser();history_panel.setObjectName('questionHistory');right=QSplitter(Qt.Orientation.Vertical);right.addWidget(detail);right.addWidget(history_panel);right.setSizes([550,220]);split.addWidget(listing);split.addWidget(right);split.setSizes([300,700]);bv.addWidget(split,1)
-        def show_item():
-            item=listing.currentItem()
-            favorite.setEnabled(bool(item))
-            favorite.setText('收藏')
-            if item:
-                q=item.data(Qt.ItemDataRole.UserRole);detail.setPlainText(q['stem']+'\n\n'+'\n'.join(o['label']+'. '+o['text'] for o in q['options'])+'\n\n'+explain(q))
-                if q['id'] in favorites:favorite.setText('取消收藏')
-                history=self.store.question_history(self.bank,q['id'])
-                lines=['做题记录',f"已做 {history['attempts']} 次    错误 {history['wrong']} 次    最近连续答对 {history['correct_streak']} 次",'仅统计已结束会话中的已作答题目，未答不计入；每次会话每题计一次。','']
-                if not history['recent']:lines.append('暂无做题记录。完成练习或考试后会显示在这里。')
-                else:
-                    lines.append('最近记录（最多 10 次，新到旧）')
-                    for record in history['recent']:
-                        when=datetime.fromisoformat(record['submitted_at']).astimezone().strftime('%Y-%m-%d %H:%M')
-                        mode={'exam':'模拟考试','random':'抽题练习','sequential':'顺序练习'}[record['mode']]
-                        lines.append(f"{when}  {mode}  {'正确' if record['is_correct'] else '错误'}"+('  ★ 已做，存疑' if record['flagged'] else ''))
-                history_panel.setPlainText('\n'.join(lines))
-            else:detail.setPlainText('暂无符合条件的题目');history_panel.clear()
-        def refresh(*_):
-            previous=listing.currentItem()
-            selected_id=previous.data(Qt.ItemDataRole.UserRole)['id'] if previous else None
-            row=0
-            listing.blockSignals(True)
-            listing.clear()
-            for q in questions:
-                if cat1.currentData() and q['category1']!=cat1.currentData():continue
-                if cat2.currentData() and q['category2']!=cat2.currentData():continue
-                if kind.currentData() and q['type']!=kind.currentData():continue
-                if search.text().casefold() not in q['stem'].casefold():continue
-                if wrong.isChecked() and q['id'] not in wrong_ids:continue
-                if only_favorites.isChecked() and q['id'] not in favorites:continue
-                if q['id']==selected_id:row=listing.count()
-                listing.addItem(('★  ' if q['id'] in favorites else '')+q['stem'])
-                listing.item(listing.count()-1).setData(Qt.ItemDataRole.UserRole,q)
-            listing.setCurrentRow(row)
-            listing.blockSignals(False)
-            show_item()
-        def subcategories(*_):
-            cat2.blockSignals(True);cat2.clear();cat2.addItem('全部二层分类','')
-            for k in sorted({q['category2'] for q in questions if not cat1.currentData() or q['category1']==cat1.currentData()}):cat2.addItem(k or '未分类',k)
-            cat2.blockSignals(False);refresh()
-        only_favorites.toggled.connect(refresh)
-        cat1.currentIndexChanged.connect(subcategories);cat2.currentIndexChanged.connect(refresh);kind.currentIndexChanged.connect(refresh);search.textChanged.connect(refresh);wrong.toggled.connect(refresh);listing.currentRowChanged.connect(show_item);subcategories();tabs.addTab(browse,'题库浏览')
+        tabs.addTab(QuestionBrowser(self),'题库浏览')
         for mode,label in [('exam','考试回顾'),('practice','练习回顾')]:
             page=QWidget();pv=QVBoxLayout(page);history=[s for s in self.store.history(self.bank) if (s['mode']=='exam')==(mode=='exam')]
             rows=[]

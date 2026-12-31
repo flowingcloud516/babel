@@ -93,7 +93,8 @@ v0.2.0 打开旧库或恢复旧版五表备份时自动补建收藏表。原来�
 | 位置 | 字段 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | sessions.config_json | auto_next_seconds | 3 | 提交后进入下一题的等待秒数，可设 1 至 60 |
-| sessions.config_json | prefer_less_practiced | false | 按题型先取历史作答次数较少的题目 |
+| sessions.config_json | draw_strategy | random | 抽题练习策略。random 全随机，less 优先未做或少做，wrong 优先做错过的题 |
+| sessions.config_json | prefer_less_practiced | false | 顺序练习的少做优先开关。读取旧版抽题配置时用它推断抽题策略 |
 | sessions.config_json | shuffle_single | true | 仅在新建练习时重排单选题选项 |
 | session_items.snapshot_json 的 options | original_label | 可省略 | 乱序前的标号，供解析对照 |
 | session_items.snapshot_json | shuffle_note | 可省略 | 题目依赖选项顺序时保留原排列的说明 |
@@ -115,7 +116,7 @@ v0.2.0 打开旧库或恢复旧版五表备份时自动补建收藏表。原来�
 - 提交使用事务，条件更新 active 为 submitted，计分与状态一起提交。答题选择每次保存，练习离开页面时可恢复，考试关闭期间继续计时。
 - 练习可更新 selected_json，但统计只计最终提交会话。练习未完成时保留 active，结束时统一提交当次结果。
 - 正确率 = 正确的已答次数 / 已答次数。覆盖率 = 当前有效题目中曾作答的不同题数 / 当前有效题数，范围始终限定当前题库。未答单列，考试计零分；无分母时显示暂无数据。
-- 错题筛选默认使用最近一次已提交且已作答的结果；分类表现取会话快照分类，覆盖率取当前有效题目。练习/考试趋势可分别筛选。
+- “曾经答错”按累计错误次数大于零判断，“上次答错”看最近一次已提交且已作答的结果。分类表现取会话快照分类，覆盖率取当前有效题目。练习/考试趋势可分别筛选。
 - 不存重复的累计计数字段，由 sessions 与 session_items 聚合得到正确/错误次数，避免漂移。
 - 迁移版本使用 PRAGMA user_version；恢复前校验版本与 integrity_check。备份通过 SQLite 备份机制执行。
 
@@ -124,3 +125,9 @@ v0.2.0 打开旧库或恢复旧版五表备份时自动补建收藏表。原来�
 比例抽题保存用户填写比例和最终分配数量，历史会话直接使用固定 session_items，不重新抽题。比例对应题型的题目数量，与分值比例独立。原有 config_json 足以支撑，无需增加数据库列。
 
 考试回顾列表查询当前 bank_id 下 mode=exam 且 status=submitted 的会话；点击后按 session_id 查询快照、selected_json、is_correct、flagged 与得分。题库浏览展示当前题面，回顾展示历史快照。筛选未答由 answered_at 为空识别。
+
+## v0.3.0 浏览与抽题
+
+本次只扩展配置 JSON，原表、索引和数据库版本保持不变。各题库沿用最近成功开始会话的题数和分值，抽题策略与顺序练习的少做优先开关分别从相应练习模式读取。旧抽题配置缺少 draw_strategy 时，根据 prefer_less_practiced 选择 less 或 random。模拟考试始终按题型随机抽取。
+
+题库浏览和优先抽题共用同一份按题目 ID 汇总的作答统计。只计当前题库中 status 为 submitted 且 answered_at 非空的明细。最近一次以提交时间为准，同一时刻按会话 ID、明细 ID 倒序区分。未作答的题目不覆盖之前的有效结果。历史统计不因题面编辑而重置。

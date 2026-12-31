@@ -21,6 +21,13 @@ def encode(value):
     return json.dumps(value,ensure_ascii=False)
 
 
+def draw_strategy(config):
+    strategy=config.get('draw_strategy')
+    if strategy in ('random','less','wrong'):
+        return strategy
+    return 'less' if config.get('prefer_less_practiced') else 'random'
+
+
 def utcnow():
     return datetime.now(timezone.utc)
 
@@ -164,6 +171,14 @@ class Store:
                 return None
             result=json.loads(row['config_json'])
             result['practice_mode']='sequential' if row['mode']=='sequential' else 'random'
+            # Counts and scores are shared. Each practice mode keeps its own selection preference.
+            for mode in ('random','sequential'):
+                previous=db.execute('SELECT config_json FROM sessions WHERE bank_id=? AND mode=? ORDER BY id DESC LIMIT 1',(bank,mode)).fetchone()
+                settings=json.loads(previous[0]) if previous else result
+                if mode=='random':
+                    result['draw_strategy']=draw_strategy(settings)
+                else:
+                    result['prefer_less_practiced']=settings.get('prefer_less_practiced',False)
             return result
 
     def counts(self,bank):
@@ -196,29 +211,55 @@ class Store:
             return [dict(r) for r in db.execute('SELECT * FROM imports WHERE bank_id=? ORDER BY id DESC',(bank,))]
 
     @staticmethod
+    def _attempt_summary(db,bank):
+        rows=db.execute('''WITH answered AS (
+            SELECT i.question_id,i.is_correct,
+                   row_number() OVER (PARTITION BY i.question_id
+                       ORDER BY s.submitted_at DESC,s.id DESC,i.id DESC) AS recency
+            FROM sessions s JOIN session_items i ON i.session_id=s.id
+            WHERE s.bank_id=? AND s.status='submitted' AND i.answered_at IS NOT NULL)
+            SELECT question_id,count(*) AS attempts,sum(is_correct=0) AS wrong,
+                   max(CASE WHEN recency=1 THEN is_correct END) AS last_correct
+            FROM answered GROUP BY question_id''',(bank,))
+        return {r['question_id']:dict(r) for r in rows}
+
+    def attempt_summary(self,bank):
+        with self.connection() as db:
+            self._bank(db,bank)
+            return self._attempt_summary(db,bank)
+
+    @staticmethod
     def _select_questions(db,bank,mode,config,questions):
         counts=config['counts']
         rng=random.SystemRandom()
-        attempts={}
-        prioritize=mode!='exam' and config.get('prefer_less_practiced',False)
-        if prioritize:
-            attempts=dict(db.execute('''SELECT i.question_id,count(*) FROM sessions s
-                JOIN session_items i ON i.session_id=s.id
-                WHERE s.bank_id=? AND s.status='submitted' AND i.answered_at IS NOT NULL
-                GROUP BY i.question_id''',(bank,)))
+        strategy='random'
+        if mode=='random':
+            strategy=draw_strategy(config)
+        elif mode=='sequential' and config.get('prefer_less_practiced'):
+            strategy='less'
+        summary=Store._attempt_summary(db,bank) if strategy!='random' else {}
+
+        def priority(q):
+            stats=summary.get(q['id'])
+            if strategy=='less':
+                return stats['attempts'] if stats else 0
+            if not stats or not stats['wrong']:
+                return 2
+            return 1 if stats['last_correct'] else 0
+
         selected=[]
         for kind in TYPES:
             if not counts[kind]:
                 continue
             pool=[q for q in questions if q['type']==kind]
             if mode!='sequential':
-                if not prioritize:
+                if strategy=='random':
                     selected.extend(rng.sample(pool,counts[kind]))
                     continue
                 rng.shuffle(pool)
-            if prioritize:
+            if strategy!='random':
                 # Stable sort keeps the sequential or random tie order.
-                pool.sort(key=lambda q:attempts.get(q['id'],0))
+                pool.sort(key=priority)
             selected.extend(pool[:counts[kind]])
 
         if mode!='exam' and counts['single'] and config.get('shuffle_single',True):

@@ -206,13 +206,13 @@ def test_template_export_backup_restore_buttons(window,app,tmp_path,monkeypatch)
 
 
 def test_browse_filters_and_review_open_buttons(window,app):
-    from PySide6.QtWidgets import QTabWidget,QListWidget,QLineEdit
+    from PySide6.QtWidgets import QTabWidget,QTableWidget,QLineEdit
     sid=window.store.start(window.bank,'exam',config());window.store.submit(sid)
     window.nav.setCurrentRow(3);app.processEvents()
     tabs=next(t for t in window.body.findChildren(QTabWidget) if t.isVisible())
     search=next(w for w in window.body.findChildren(QLineEdit) if w.isVisible())
     search.setText('does-not-exist');app.processEvents()
-    assert next(w for w in window.body.findChildren(QListWidget) if w.isVisible()).count()==0
+    assert next(w for w in window.body.findChildren(QTableWidget) if w.isVisible()).rowCount()==0
     search.clear();tabs.setCurrentIndex(1);app.processEvents()
     click_named(window,'查看所选回顾');app.processEvents()
     filters=next(c for c in window.body.findChildren(QComboBox) if c.isVisible())
@@ -272,13 +272,13 @@ def test_zero_counts_and_exam_total_validation(window,app):
 
 
 def test_browse_question_history_panel(window,app):
-    from PySide6.QtWidgets import QTextBrowser,QListWidget
+    from PySide6.QtWidgets import QTextBrowser,QTableWidget
     sid=window.store.start(window.bank,'sequential',config());q=window.store.items(sid,public=False)[0]['question'];window.store.answer(sid,1,q['answer']);window.store.submit(sid)
     window.nav.setCurrentRow(3);app.processEvents()
     panel=next(p for p in window.body.findChildren(QTextBrowser) if p.objectName()=='questionHistory' and p.isVisible())
     assert '已做 1 次' in panel.toPlainText() and '最近连续答对 1 次' in panel.toPlainText()
-    listing=next(w for w in window.body.findChildren(QListWidget) if w.isVisible())
-    listing.setCurrentRow(1);app.processEvents()
+    listing=next(w for w in window.body.findChildren(QTableWidget) if w.isVisible())
+    listing.setCurrentCell(1,1);app.processEvents()
     assert '已做 0 次' in panel.toPlainText() and '暂无做题记录' in panel.toPlainText()
 
 
